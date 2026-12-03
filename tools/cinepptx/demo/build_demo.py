@@ -1,20 +1,22 @@
 """Technical demo: 「私の未来予想図 〜30歳の笑顔のために〜」
 
-Visual direction: 夜明けの大陸を、一本の線路が貫く。
-Generated matte paintings (demo/assets, see prompts.md) are placed as picture layers at
-different depths in camera.World; Morph between camera keyframes gives real parallax.
+Visual direction: 夜の側から、昼の側へ。A fictional planet shot like real orbital photography.
+Generated images (demo/assets, see prompts.md) are placed as picture layers at different depths
+in camera.World (stars 400, planet 30, moon 7-9); Morph between camera keyframes gives real parallax.
 
   1. 退屈なスライド        plain Office look (the "before")
-  2. スライドが自分を直す   auto-playing edit choreography + roulette of built-in transitions
+  2. スライドが自分を直す   auto-playing edit choreography + roulette of built-in transitions;
+                           then the finished slide flies away from the camera into the stars,
+                           shrinks to a point and becomes the sun rising over the planet's limb
   3. 開幕 → 現在の自分 → 今、始めること
-                           title card, descent through a sea of clouds, a plain at dawn,
-                           first light and a tunnel portal; the camera dives into the tunnel
-  4. 乗車（動画）           2.5D video from the same layers (train_video.py); starts black,
-                           ends on exactly the next slide's layer composite
-  5. 30歳の私 → まとめ      the valley at morning, then a high aerial for the summary
+                           orbital sunrise with the title, down to the night side, a pan along the
+                           planet to the terminator, then the camera turns to the moon and dives
+  4. 月面飛行（動画）       2.5D video from the same layers (flyby_video.py): skims the moon, the sun
+                           flashes over the horizon, the day side rises; ends on the next slide exactly
+  5. 30歳の私 → まとめ      the planet in daylight over the moon, then pull far back for the summary
 
 Run:  python demo/prep_assets.py      (once, after (re)generating images)
-      python demo/train_video.py build
+      python demo/flyby_video.py build
       python demo/build_demo.py build
 """
 from __future__ import annotations
@@ -172,7 +174,7 @@ ROULETTE = [
     ("9E2B25", "FFFFFF", FONT, "l", "vortex", 560, "F2C9C4"),
     ("FFFFFF", "1B1B1B", FONT_MINCHO, "ctr", "wheel4", 650, "6E6E6E"),
 ]
-for bg, col, font, align, kind, adv, subc in ROULETTE:
+for bg, col, font, align, kind, adv, subc in ROULETTE[:-1]:
     s = deck.slide(bg)
     x = {"l": 140, "ctr": 160, "r": 160}[align]
     s.text("r_title", x, 330, 1640, 230, Para([Run(TITLE, 150, col, font=font, bold=True)], align=align), anchor="b")
@@ -182,40 +184,71 @@ for bg, col, font, align, kind, adv, subc in ROULETTE:
 # ==========================================================================
 # Shared pieces for the cinematic part
 # ==========================================================================
-WORLDS = {k: scenery.world(k) for k in scenery.SETS}
 REST = scenery.REST
+# where things sit in each set, canvas px at the rest camera (measured on the generated images)
+SUN_OP = (1363, 606)      # the sunrise point on op_planet's limb
+SUN_HJ = (1507, 403)      # the sun just over hj_planet's limb
+MOON_HJ = (283, 792)      # centre of hj_moon
 
-# slow ambient drift per depth class (path, ms). Only on slides that wait for a click:
+
+def build_world(key, sky=True, ox=0.0, oy=0.0):
+    w = scenery.world(key, sky=sky, ox=ox, oy=oy)
+    sun = {"op": SUN_OP, "hj": SUN_HJ}.get(key)
+    if sun:
+        scenery.add(w, "flare", ox, oy, cx=sun[0] - W / 2, cy=sun[1] - H / 2, alpha=0.9)
+    return w
+
+
+def world_units(px, py, depth):
+    """canvas px at rest -> world (x, y) on the plane at `depth`"""
+    k = REST.focal / (depth - REST.z)
+    return (px - W / 2) / k, (py - H / 2) / k
+
+
+SKY = scenery.World()
+scenery.add(SKY, "stars_far")
+
+# slow ambient drift per layer (path, ms). Only on slides that wait for a click:
 # an endless effect on an auto-advancing slide could keep PowerPoint from advancing.
-# Amplitudes stay small because Morph starts from the slide's static layout.
-DRIFT = {"near": ("M 0 0 L 0.014 -0.005 E", 9000), "mid": ("M 0 0 L 0.004 -0.0015 E", 13000),
-         "far": ("M 0 0 L -0.002 0 E", 17000)}
+DRIFT = {"planet": ("M 0 0 L 0.006 -0.002 E", 14000), "moon": ("M 0 0 L 0.016 -0.006 E", 9000),
+         "far": ("M 0 0 L -0.0015 0 E", 20000)}
 
 
-def shot(s, key, cam, alpha=1.0):
-    """Render set `key` from `cam`. alpha<1 fades the whole set (used while dissolving
-    from one place to the next, so both sets keep moving during the Morph)."""
-    w = WORLDS[key]
-    ov = {o.name: {"alpha": o.alpha * alpha} for o in w.objs} if alpha < 1 else None
-    w.render(s, cam, overrides=ov)
+def shot(s, key, cam, alpha=1.0, sky=True, over=None, hide=None):
+    """Render set `key` from `cam`. alpha<1 fades the set (not the stars) while dissolving
+    from one place to the next, so both places keep moving during the Morph."""
+    w = build_world(key, sky=sky)
+    ov = {}
+    if alpha < 1:
+        ov = {o.name: {"alpha": o.alpha * alpha} for o in w.objs if o.name != "!!stars_far"}
+    for k, v in (over or {}).items():
+        v = dict(v)
+        if "k" in v:          # size factor, kept centred
+            o = w.get(k)
+            v["w"], v["h"] = o.w * v["k"], o.h * v["k"]
+            del v["k"]
+        ov.setdefault(k, {}).update(v)
+    w.render(s, cam, overrides=ov or None, hide=hide)
+    return w
 
 
-def veil(s, color):
-    """A full-frame haze on the bridge slide between two places: Morph fades it in while the
-    old place recedes and out while the new one arrives, so the mid-dissolve never looks muddy."""
-    s.rect("!!veil", 0, 0, W, H, fill=Gradient([(0, color, 0.8), (0.5, color, 0.92), (1, color, 0.85)], angle=90))
+def stars(s, cam, alpha=1.0):
+    SKY.render(s, cam, overrides={"!!stars_far": {"alpha": alpha}} if alpha < 1 else None)
 
 
 def ambient(s, key):
-    for o in WORLDS[key].objs:
-        path, dur = DRIFT[o.name.split("_")[1]]
-        s.timeline.add(fx.motion(path, dur, accel=0.5, decel=0.5, repeat="indefinite", auto_reverse=True),
-                       s[o.name], "with")
+    for o in build_world(key).objs:
+        kind = "far" if "stars" in o.name else ("moon" if "moon" in o.name else ("planet" if "planet" in o.name else None))
+        if kind:
+            path, dur = DRIFT[kind]
+            s.timeline.add(fx.motion(path, dur, accel=0.5, decel=0.5, repeat="indefinite", auto_reverse=True),
+                           s[o.name], "with")
 
 
-def letterbox(s):
-    s.rect("!!lb_t", 0, 0, W, LB, fill="000000")
-    s.rect("!!lb_b", 0, H - LB, W, LB, fill="000000")
+def letterbox(s, open_=False):
+    """open_=True puts the bars just outside the frame, so Morph slides them in"""
+    s.rect("!!lb_t", 0, -LB if open_ else 0, W, LB, fill="000000")
+    s.rect("!!lb_b", 0, H if open_ else H - LB, W, LB, fill="000000")
 
 
 PROGRESS = [("現在の自分", 1218, 110), ("今、始めること", 1372, 154), ("30歳の私", 1570, 100), ("まとめ", 1714, 66)]
@@ -269,116 +302,154 @@ def chapter(s, no, title, lines, side="l", m=150):
         tl.add(fx.rise_in(800, 0.01), body, "after", delay=150 if j == 0 else 250, para=(j, j))
 
 
-def title_text(s):
-    s.rect("!!tshade", 0, 300, W, 420,
-           fill=Gradient([(0, "000000", 0), (0.5, "000000", 0.42), (1, "000000", 0)], angle=90))
-    t = s.text("!!title", 0, 380, W, 200,
+def title_text(s, y=330):
+    s.rect("!!tshade", 0, y - 80, W, 420,
+           fill=Gradient([(0, "000000", 0), (0.5, "000000", 0.38), (1, "000000", 0)], angle=90))
+    t = s.text("!!title", 0, y, W, 200,
                Para([Run(TITLE, 150, PAPER, font=FONT_TITLE, spacing=22)], align="ctr"), anchor="ctr", wrap=False)
-    u = s.text("!!sub", 0, 590, W, 80,
+    u = s.text("!!sub", 0, y + 210, W, 80,
                Para([Run(SUB, 46, MIST, font=FONT_MINCHO, spacing=12)], align="ctr"), anchor="ctr", wrap=False)
     return t, u
 
 
-# ==========================================================================
-# Scene 3 — 開幕 → 現在の自分 → 今、始めること
-# ==========================================================================
-scene("3 開幕（雲海）")
-t1 = deck.slide("000000")
-letterbox(t1)
-tt, tu = title_text(t1)
-t1.timeline.add(fx.fade_in(1400), tt, "after", delay=200)
-t1.timeline.add(fx.fade_in(1000), tu, "after", delay=100)
-t1.transition("fracture", dur=900, advance_after=1200)
-t1.notes("タイトル。ここから先は映画のオープニングのように自動で進み、雲海の上で止まる。")
+# ---- the finished slide as a sheet of paper that can fly away -------------
+P_COL, P_SUB = "1B1B1B", "6E6E6E"
 
+
+def paper(s, f=1.0, cx=W / 2, cy=H / 2, rot=0.0, texts=True):
+    """The last roulette slide (white, black Mincho title) drawn as shapes: a white sheet the size
+    of the slide, scaled by f about (cx, cy) and rotated. Font sizes scale with it, so Morph
+    shrinks the whole page like a photograph moving away from the lens."""
+    import math
+    s.rect("!!paper", cx - W * f / 2, cy - H * f / 2, W * f, H * f, fill="FFFFFF", rot=rot)
+    if not texts:
+        return
+    a = math.radians(rot)
+
+    def box(name, x, y, w, h, para, anchor):
+        # box centre relative to the slide centre, scaled and rotated with the sheet
+        bx, by = x + w / 2 - W / 2, y + h / 2 - H / 2
+        rx, ry = bx * math.cos(a) - by * math.sin(a), bx * math.sin(a) + by * math.cos(a)
+        s.text(name, cx + rx * f - w * f / 2, cy + ry * f - h * f / 2, w * f, h * f, para,
+               anchor=anchor, wrap=False, rot=rot)
+    box("!!p_title", 160, 330, 1640, 230, Para([Run(TITLE, 150 * f, P_COL, font=FONT_MINCHO, bold=True)], align="ctr"), "b")
+    box("!!p_sub", 160, 580, 1640, 100, Para([Run(SUB, 52 * f, P_SUB, font=FONT_MINCHO)], align="ctr"), "t")
+
+
+# ==========================================================================
+# Scene 2 (end) — the finished slide flies off into space and becomes the sun
+# ==========================================================================
+pz = deck.slide("000000")
+paper(pz)
+pz.transition("wheel4", dur=600, advance_after=650)
+
+OP_REST = Cam(0.0, 0.0, 0.0, roll=-2.0)
+OP_LOW = Cam(0.0, -17.0, -2.0, roll=-6.0)     # looking up: the planet is below the frame
+
+p1 = deck.slide("000000")
+stars(p1, Cam(roll=-6))
+shot(p1, "op", OP_LOW, sky=False, over={"!!flare": {"alpha": 0.0}})
+paper(p1, 0.30, W / 2 + 60, H / 2 - 30, rot=-8)
+p1.transition("morph", dur=1700, advance_after=0)
+p1.notes("（自動）直ったスライドが、写真のようにカメラから遠ざかっていく。後ろは星空。")
+
+# the sun point as seen from the camera of p2 (Cam(roll=-3) looking at op): place the sheet there
+def screen_of(cam, px, py, depth):
+    from cinepptx.camera import project
+    x, y = world_units(px, py, depth)
+    p = project(cam, x, y, depth)
+    return p.sx, p.sy
+
+
+OP_RISE = Cam(0.0, -1.2, -1.0, roll=-3.5)
+sx, sy = screen_of(OP_RISE, *SUN_OP, 30.0)
+p2 = deck.slide("000000")
+shot(p2, "op", OP_RISE, over={"!!flare": {"alpha": 0.5, "k": 0.35}})
+paper(p2, 0.008, sx, sy, rot=-3)
+letterbox(p2, open_=True)
+p2.transition("morph", dur=2000, advance_after=0)
+p2.notes("（自動）白い紙は小さな点になり、惑星の縁から昇る太陽の位置に重なる。")
+
+scene("3 開幕（日の出）")
 op0 = deck.slide("000000")
-shot(op0, "op", Cam(0, -0.2, -0.8))
+shot(op0, "op", OP_REST)
+# the sun clears the limb as the Morph lands: a hard white pop that decays (under the bars)
+flash = op0.rect("flash", 0, 0, W, H, fill=("FFF8EE", 0.9))
 letterbox(op0)
-title_text(op0)
+tt, tu = title_text(op0)
+op0.timeline.add(fx.appear(), flash, "after", delay=0)
+op0.timeline.add(fx.fade_out(1100), flash, "after", delay=0)
+op0.timeline.add(fx.fade_in(1600), tt, "with", delay=300)
+op0.timeline.add(fx.fade_in(1100), tu, "after", delay=100)
 ambient(op0, "op")
-op0.transition("morph", dur=3200)
-op0.notes("雲海の上。タイトルを読んだらクリック。")
-
-op1 = deck.slide("000000")
-shot(op1, "op", Cam(0.1, 1.9, 11.0))
-letterbox(op1)
-op1.transition("morph", dur=2200, advance_after=0)
+op0.transition("morph", dur=2600)
+op0.notes("日の出の光が走り、タイトル。読んだらクリック。")
 
 scene("3 現在の自分")
 ima0 = deck.slide("000000")
-shot(ima0, "op", Cam(0.1, 2.3, 12.8), alpha=0)
-shot(ima0, "ima", Cam(-0.4, 0.5, 3.5))
-veil(ima0, "9AA4AE")
+shot(ima0, "op", Cam(0.6, 3.5, 17.0, roll=1.5), alpha=0)
+shot(ima0, "ima", Cam(0.0, -1.0, 2.5, roll=2.5), sky=False)
 letterbox(ima0)
-ima0.transition("morph", dur=1300, advance_after=0)
+ima0.transition("morph", dur=2200, advance_after=0)
 
 ima1 = deck.slide("000000")
 shot(ima1, "ima", REST)
 letterbox(ima1)
 progress(ima1, 0)
 ambient(ima1, "ima")
-chapter(ima1, 1, "現在の自分", ["毎日、それなりに忙しい", "好きなことは、ちゃんとある", "でも、まだ形になっていない"], side="r")
-ima1.transition("morph", dur=2800)
-ima1.notes("雲の下に出ると、夜明け前の平原に一本の線路。今の自分。")
-
-ima2 = deck.slide("000000")
-shot(ima2, "ima", Cam(-1.8, -0.2, 6.5))
-letterbox(ima2)
-progress(ima2, 1)
-ima2.transition("morph", dur=1800, advance_after=0)
+chapter(ima1, 1, "現在の自分", ["毎日、それなりに忙しい", "好きなことは、ちゃんとある", "でも、まだ形になっていない"])
+ima1.transition("morph", dur=2400)
+ima1.notes("夜の側へ降りていく。灯りは点々とあるだけ。今の自分。")
 
 scene("3 今、始めること")
 hj0 = deck.slide("000000")
-shot(hj0, "ima", Cam(-2.6, -0.3, 9.5), alpha=0)
-shot(hj0, "hj", Cam(0.6, 0.25, 2.2))
-veil(hj0, "A9B3BC")
+shot(hj0, "ima", Cam(2.6, -0.3, 1.0, roll=-2.0), alpha=0)
+shot(hj0, "hj", Cam(-2.5, 0.3, 1.0, roll=3.0), sky=False)
 letterbox(hj0)
 progress(hj0, 1)
-hj0.transition("morph", dur=1300, advance_after=0)
+hj0.transition("morph", dur=1800, advance_after=0)
 
 hj1 = deck.slide("000000")
 shot(hj1, "hj", REST)
 letterbox(hj1)
 progress(hj1, 1)
 ambient(hj1, "hj")
-chapter(hj1, 2, "今、始めること", ["小さな習慣を、ひとつ続ける", "気になったら、まず行ってみる", "会いたい人に、会いに行く"])
+chapter(hj1, 2, "今、始めること", ["小さな習慣を、ひとつ続ける", "気になったら、まず行ってみる", "会いたい人に、会いに行く"], side="r")
 hj1.transition("morph", dur=2600)
-hj1.notes("線路に沿って進むと、山の頂に最初の光。今から始めること。")
+hj1.notes("惑星に沿って横へ。昼と夜の境目に最初の光。今から始めること。")
 
-# the tunnel portal in hj_far, in world units (rest camera, depth 40)
-PORTAL = ((1444 - W / 2) / (REST.focal / 40), (688 - H / 2) / (REST.focal / 40))
-
+MOON = world_units(*MOON_HJ, 9.0)
 hj2 = deck.slide("000000")
-shot(hj2, "hj", Cam(PORTAL[0] - 6.6, PORTAL[1] - 2.2, 7.0))
+shot(hj2, "hj", Cam(MOON[0] * 0.72, MOON[1] * 0.72, 3.4, roll=-4.0))
 letterbox(hj2)
 progress(hj2, 1)
-subtitle(hj2, "この先は、トンネルの向こう。", delay=500)
-hj2.transition("morph", dur=2400)
-hj2.notes("トンネルの口へ寄る。クリックで飛び込む（ここから動画まで自動）。")
+subtitle(hj2, "まずは、あの月まで。", delay=500)
+hj2.transition("morph", dur=2600)
+hj2.notes("月の方へ向き直る。クリックで月へ飛び込む（ここから動画まで自動）。")
 
 hj3 = deck.slide("000000")
-shot(hj3, "hj", Cam(PORTAL[0], PORTAL[1], 33.5, roll=-3))
+shot(hj3, "hj", Cam(MOON[0], MOON[1], 6.8, roll=-14.0))
 hj3.rect("!!black", 0, 0, W, H, fill="000000")
 letterbox(hj3)
-progress(hj3, 1)
-hj3.transition("morph", dur=1700, advance_after=0)
+progress(hj3, 2)
+hj3.transition("morph", dur=1500, advance_after=0)
 
 # ==========================================================================
-# Scene 4 — 乗車（動画）
+# Scene 4 — 月面飛行（動画）
 # ==========================================================================
-scene("4 乗車（動画）")
-mp4, first, last = (os.path.join(OUT, n) for n in ("train.mp4", "train_first.png", "arrival.png"))
+scene("4 月面飛行（動画）")
+mp4, first, last = (os.path.join(OUT, n) for n in ("flyby.mp4", "flyby_first.png", "arrival.png"))
 if not os.path.exists(mp4):
-    from train_video import render
+    from flyby_video import render
     render(mp4, first, last)
-VIDEO_MS = 10000
+VIDEO_MS = 12000
 sv = deck.slide("000000")
-vid = sv.video("ride", mp4, first)
+vid = sv.video("flyby", mp4, first)
 sv.timeline.add(fx.media_play(VIDEO_MS), vid, "with")
 letterbox(sv)                  # bars and chapter labels stay on over the video: no pop at either end
 progress(sv, 2)
 sv.transition("none", advance_after=0)
-sv.notes("動画。トンネルを抜けて、朝の大渓谷へ。触らずに待つ。")
+sv.notes("動画。月面すれすれを飛び、地平線から昼の惑星が昇る。触らずに待つ。")
 
 # ==========================================================================
 # Scene 5 — 30歳の私 → まとめ
@@ -394,43 +465,56 @@ vs1.transition("none")
 vs1.notes("動画の最後の絵と同じ重ね方なので、切れ目なく文字に戻る。30歳の私。")
 
 scene("5 まとめ")
+MT_REST = Cam(-9.0, 0.6, -8.0)     # pulled back; the planet sits at the right, the words at the left
+# the mt planet starts exactly where the vs planet is (same centre and radius on screen), so the
+# dissolve reads as one planet turning, not two; the moon sinks out of the frame meanwhile
+VS_DISC = (1499.0, 969.0, 729.0)      # vs_planet disc at rest (centre x, y, radius), fitted to its alpha
+MT_DISC = (948.0, 478.0, 375.0)       # mt_planet disc in its own image
+_zk = VS_DISC[2] / MT_DISC[2]                       # magnification needed
+_z = 30.0 - 30.0 / _zk
+_k = REST.focal / (30.0 - _z)
+_mx, _my = world_units(MT_DISC[0], MT_DISC[1], 30.0)
+MT_ARRIVE = Cam(_mx - (VS_DISC[0] - W / 2) / _k, _my - (VS_DISC[1] - H / 2) / _k, _z)
 vs2 = deck.slide("000000")
-shot(vs2, "vs", Cam(-0.5, -1.2, 4.5), alpha=0)
-shot(vs2, "mt", Cam(0.2, 0.5, 2.0))
-veil(vs2, "EEF1F4")
+moon_y = build_world("vs").get("!!moon").y
+shot(vs2, "vs", REST, alpha=0, over={"!!moon": {"y": moon_y + 2.2, "alpha": 0.0}})
+shot(vs2, "mt", MT_ARRIVE, sky=False)
 letterbox(vs2)
 progress(vs2, 3)
-vs2.transition("morph", dur=1600, advance_after=0)
+vs2.transition("morph", dur=2000, advance_after=0)
 
 mt1 = deck.slide("000000")
-shot(mt1, "mt", REST)
+shot(mt1, "mt", MT_REST)
 letterbox(mt1)
 progress(mt1, 3)
 ambient(mt1, "mt")
 tl = mt1.timeline
-shade = mt1.rect("shade_b", 0, 400, W, H - LB - 400,
-                 fill=Gradient([(0, "000000", 0), (0.35, "000000", 0.42), (1, "000000", 0.55)], angle=90))
-lab = mt1.text("sum_label", 0, 440, W, 46,
-               Para([Run("終章　まとめ", 30, MIST, font=FONT_MINCHO, spacing=18)], align="ctr"), anchor="ctr")
-head = mt1.text("sum_head", 0, 496, W, 140,
-                Para([Run("30歳の笑顔は、今日の一歩から。", 92, PAPER, font=FONT_MINCHO, spacing=4)], align="ctr"),
-                anchor="ctr", wrap=False)
+shade = mt1.rect("shade", 0, LB, 1300, H - 2 * LB,
+                 fill=Gradient([(0, "000000", 0.6), (0.5, "000000", 0.3), (1, "000000", 0)], angle=0))
+lab = mt1.text("sum_label", 150, 300, 1200, 46,
+               Para([Run("終章　まとめ", 30, MIST, font=FONT_MINCHO, spacing=18)], align="l"), anchor="ctr")
+rule = mt1.rect("sum_rule", 152, 362, 72, 2, fill=(PAPER, 0.75))
+head = mt1.text("sum_head", 144, 380, 1000, 230,
+                [Para([Run("30歳の笑顔は、", 88, PAPER, font=FONT_MINCHO, spacing=4)], align="l"),
+                 Para([Run("今日の一歩から。", 88, PAPER, font=FONT_MINCHO, spacing=4)], align="l")],
+                anchor="t", wrap=False)
 tl.add(fx.fade_in(900), shade, "after")
 tl.add(fx.fade_in(700), lab, "with", delay=200)
-tl.add(fx.rise_in(1200, 0.012), head, "after")
+tl.add(fx.wipe_in(600, "left"), rule, "after")
+tl.add(fx.rise_in(1200, 0.012), head, "with", delay=100)
 POINTS = [("好きなことを", "言葉にする"), ("小さな習慣を", "続ける"), ("よく笑う", "毎日へ")]
 for i, (a, b) in enumerate(POINTS):
-    cx = 560 + i * 400
+    x = 150 + i * 300
     if i:
-        rule = mt1.rect(f"sum_rule{i}", cx - 200, 700, 1, 104, fill=(PAPER, 0.4))
-        tl.add(fx.fade_in(500), rule, "with", delay=i * 260)
-    p = mt1.text(f"sum_pt{i}", cx - 190, 690, 380, 130,
-                 [Para([Run(a, 38, "E6E8EA", font=FONT_BODY, spacing=2)], align="ctr"),
-                  Para([Run(b, 38, "E6E8EA", font=FONT_BODY, spacing=2)], align="ctr", space_before=6)], anchor="t")
+        r_ = mt1.rect(f"sum_rule{i}", x - 28, 660, 1, 104, fill=(PAPER, 0.4))
+        tl.add(fx.fade_in(500), r_, "with", delay=i * 260)
+    p = mt1.text(f"sum_pt{i}", x, 650, 270, 130,
+                 [Para([Run(a, 36, "E6E8EA", font=FONT_BODY, spacing=2)], align="l"),
+                  Para([Run(b, 36, "E6E8EA", font=FONT_BODY, spacing=2)], align="l", space_before=6)], anchor="t")
     tl.add(fx.rise_in(800, 0.01), p, "after" if i == 0 else "with", delay=300 if i == 0 else i * 260)
 subtitle(mt1, "ご清聴ありがとうございました", name="thanks", delay=700)
 mt1.transition("morph", dur=2800)
-mt1.notes("高く上がって、大陸の端まで続く線路を見せる。まとめ。")
+mt1.notes("大きく引いて、惑星と月がひとつの絵に収まる。まとめ。")
 
 path = os.path.join(OUT, "cinematic_demo.pptx")
 deck.save(path)

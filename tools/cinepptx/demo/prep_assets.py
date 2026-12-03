@@ -3,9 +3,9 @@
   * 16:9 に切りそろえて 1920x1080 にし、軽くシャープをかける
   * 上下左右に PAD px の余白を足す（不透明な層は鏡像で延長してぼかす、透過の層は透明）。
     カメラが少し引いたり横に動いたりしても、層の端が画面に出ない
-  * 中景（*_mid）は主画像から地面だけを切り出す: 境界線より上を透明にしてぼかす。
-    遠景（*_far）は主画像そのもの。静止時の合成は主画像と同じになり、
-    カメラが動くと地面と山が別々に動く（視差）
+  * 月面（moon）は空が真っ黒の画像として作り、地平線より上を透明にする。
+    同じ画像を、動画の月面飛行と「30歳の私」の手前の層の両方に使う
+  * 太陽のフレア（vfx_flare.png）は数式で描く
   * 不透明な層は JPEG、透過の層は PNG
 
 Run:  python demo/prep_assets.py [--sheet]
@@ -24,29 +24,18 @@ OUT = os.path.join(HERE, "assets")
 W, H = 1920, 1080
 PAD_X, PAD_Y = 160, 90
 
-# daylight sets come out saturated like stock photos: pull them towards the film look of the
-# dawn sets (less saturation, softer contrast, slightly cool shadows)
-DAY = dict(sat=0.74, contrast=0.9, lift=6, cool=(0.985, 1.0, 1.03))
-
 # name -> how to make it
-#   opaque: whole image          alpha: transparent PNG as generated
-#   mask:   master with everything above `edge` (list of (x, y) in 0..1) made transparent
+#   opaque:  whole image          alpha: transparent PNG as generated
+#   skymask: opaque image whose sky is pure black above a horizon -> sky made transparent
 LAYERS = {
-    "op_far": dict(src="op_far.png", kind="opaque"),
-    "op_mid": dict(src="op_mid.png", kind="alpha"),
-    "op_near": dict(src="op_near.png", kind="alpha", gain=0.78),
-    "ima_far": dict(src="ima_master.png", kind="opaque"),
-    "ima_mid": dict(src="ima_master.png", kind="mask", edge=[(0, 0.318), (0.5, 0.312), (1, 0.318)], feather=0.035),
-    "ima_near": dict(src="ima_near.png", kind="alpha", gain=0.9),
-    "hj_far": dict(src="hj_master.png", kind="opaque"),
-    "hj_near": dict(src="hj_near.png", kind="alpha"),
-    "tunnel_in": dict(src="tunnel_in.png", kind="opaque", pad=False),
-    "vs_far": dict(src="vs_master.png", kind="opaque", grade=DAY),
-    "vs_mid": dict(src="vs_master.png", kind="mask", grade=DAY,
-                   edge=[(0, 0.405), (0.42, 0.44), (0.62, 0.38), (0.82, 0.30), (1, 0.27)], feather=0.05),
-    "vs_near": dict(src="vs_near.png", kind="alpha", grade=DAY),
-    "mt_far": dict(src="mt_master.png", kind="opaque", grade=DAY),
-    "mt_near": dict(src="mt_near.png", kind="alpha", grade=DAY),
+    "stars_far": dict(src="stars_far.png", kind="opaque"),
+    "op_planet": dict(src="op_planet.png", kind="alpha"),
+    "ima_planet": dict(src="ima_planet.png", kind="alpha"),
+    "hj_planet": dict(src="hj_planet.png", kind="alpha"),
+    "hj_moon": dict(src="hj_moon.png", kind="alpha", mirror=False),
+    "moon": dict(src="moon_surface.png", kind="skymask"),
+    "vs_planet": dict(src="vs_planet.png", kind="alpha"),
+    "mt_planet": dict(src="mt_planet.png", kind="alpha", mirror=False),
 }
 
 
@@ -129,10 +118,31 @@ def make(name, cfg):
         out = np.dstack([rgb, mm * 255])
         path = os.path.join(OUT, name + ".png")
         Image.fromarray(np.clip(out, 0, 255).astype(np.uint8), "RGBA").save(path, optimize=True)
+    elif kind == "skymask":
+        import cv2
+        lum = cv2.GaussianBlur(a[..., :3].mean(-1), (0, 0), 2.5)
+        hit = lum > 14
+        # horizon per column = first lit row from the top, smoothed across columns
+        top = np.where(hit.any(0), hit.argmax(0), H).astype(np.float32)
+        top = cv2.GaussianBlur(top[None, :], (0, 0), 6)[0]
+        ys = np.arange(H)[:, None]
+        m = np.clip((ys - top[None, :]) / 3.0 + 0.5, 0, 1).astype(np.float32)
+        rgb = cv2.copyMakeBorder(a[..., :3], 0, PAD_Y, PAD_X, PAD_X, cv2.BORDER_REFLECT_101)
+        mm = cv2.copyMakeBorder(m, 0, PAD_Y, PAD_X, PAD_X, cv2.BORDER_REPLICATE)
+        out = np.dstack([rgb, mm * 255])
+        out = cv2.copyMakeBorder(out, PAD_Y, 0, 0, 0, cv2.BORDER_CONSTANT, value=0)
+        path = os.path.join(OUT, name + ".png")
+        Image.fromarray(np.clip(out, 0, 255).astype(np.uint8), "RGBA").save(path, optimize=True)
+        print(f"  horizon at {np.median(top) / H:.3f} of the height")
     else:  # alpha
+        if a[..., 3].min() > 250:
+            raise SystemExit(f"{name}: the PNG has an alpha channel but nothing is transparent")
         # clouds/trees usually touch the frame edge: mirror them outwards too, then fade the
         # alpha to 0 towards the outer border, so a zoomed-out layer never shows a straight cut
-        if pad:
+        if pad and not cfg.get("mirror", True):
+            import cv2      # a separate object (moon, a whole planet): transparent margin
+            out = cv2.copyMakeBorder(a, PAD_Y, PAD_Y, PAD_X, PAD_X, cv2.BORDER_CONSTANT, value=0)
+        elif pad:
             import cv2
             out = cv2.copyMakeBorder(a, PAD_Y, PAD_Y, PAD_X, PAD_X, cv2.BORDER_REFLECT_101)
             hh, ww = out.shape[:2]
@@ -147,24 +157,40 @@ def make(name, cfg):
     print(f"{name:10s} {os.path.getsize(path) / 1e6:5.2f} MB  {path}")
 
 
+def flare(path, w=1400, h=800):
+    """Sun flare as a picture layer: a hot core, a soft halo and a thin horizontal (anamorphic)
+    streak, warm white. Drawn with maths so it stays clean at any size; no ghosts or rings."""
+    ys, xs = np.mgrid[0:h, 0:w].astype(np.float32)
+    dx, dy = (xs - w / 2) / (h / 2), (ys - h / 2) / (h / 2)
+    r = np.sqrt(dx * dx + dy * dy)
+    core = np.exp(-(r / 0.035) ** 2)
+    halo = 0.55 * np.exp(-(r / 0.16) ** 1.4) + 0.18 * np.exp(-(r / 0.55) ** 1.2)
+    streak = 0.75 * np.exp(-(dy / 0.012) ** 2) * np.exp(-np.abs(dx) / 0.9)
+    streak += 0.25 * np.exp(-(dy / 0.04) ** 2) * np.exp(-np.abs(dx) / 0.45)
+    v = np.clip(core + halo + streak, 0, 1)
+    edge = np.clip(np.minimum(np.minimum(xs, w - 1 - xs) / 60, np.minimum(ys, h - 1 - ys) / 60), 0, 1)
+    v *= edge
+    col = np.array([1.0, 0.95, 0.86], np.float32)
+    # colour goes from warm (outer) to white (core)
+    rgb = (col[None, None, :] + (1 - col[None, None, :]) * np.clip(core + 0.4 * halo, 0, 1)[..., None]) * 255
+    out = np.dstack([rgb, v * 255])
+    Image.fromarray(np.clip(out, 0, 255).astype(np.uint8), "RGBA").save(path, optimize=True)
+    print(f"flare      {os.path.getsize(path) / 1e6:5.2f} MB  {path}")
+
+
 def sheet(path):
-    """Contact sheet: each set's layers composited at rest (what the slide shows)."""
-    sets = {}
-    for n in LAYERS:
-        sets.setdefault(n.split("_")[0], []).append(n)
+    """Contact sheet: every layer over the stars, cropped to the unpadded frame."""
+    stars = Image.open(os.path.join(OUT, "stars_far.jpg")).convert("RGBA")
     tiles = []
-    for s, names in sets.items():
-        canvas = None
-        for n in sorted(names, key=lambda n: ["far", "mid", "near", "in"].index(n.split("_")[1])):
-            f = os.path.join(OUT, n + (".jpg" if LAYERS[n]["kind"] == "opaque" else ".png"))
-            if not os.path.exists(f):
-                continue
-            im = Image.open(f).convert("RGBA")
-            canvas = im if canvas is None else (canvas.alpha_composite(im) or canvas)
-        if canvas is not None:
-            if canvas.size != (W, H):
-                canvas = canvas.crop((PAD_X, PAD_Y, PAD_X + W, PAD_Y + H))
-            tiles.append(canvas.convert("RGB").resize((640, 360)))
+    for n, c in LAYERS.items():
+        f = os.path.join(OUT, n + (".jpg" if c["kind"] == "opaque" else ".png"))
+        if not os.path.exists(f):
+            continue
+        im = Image.open(f).convert("RGBA")
+        canvas = stars.copy() if im.size == stars.size else Image.new("RGBA", im.size, (0, 0, 0, 255))
+        canvas.alpha_composite(im)
+        canvas = canvas.crop((PAD_X, PAD_Y, PAD_X + W, PAD_Y + H))
+        tiles.append(canvas.convert("RGB").resize((640, 360)))
     out = Image.new("RGB", (1280, 360 * ((len(tiles) + 1) // 2)), (16, 16, 16))
     for i, t in enumerate(tiles):
         out.paste(t, ((i % 2) * 640, (i // 2) * 360))
@@ -182,5 +208,6 @@ if __name__ == "__main__":
             make(n, c)
         else:
             print(f"{n:10s} (raw/{c['src']} がまだ無い)")
+    flare(os.path.join(OUT, "vfx_flare.png"))
     if "--sheet" in sys.argv:
         sheet(os.path.join(HERE, "..", "build", "assets_sheet.jpg"))

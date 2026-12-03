@@ -1,44 +1,46 @@
 # 生成画像のプロンプト
 
-Codex の画像生成で作った（2026-12-03）。出力は 1672×941 前後の 16:9 で、`demo/prep_assets.py` が 1920×1080 にそろえる。
+Codex の画像生成で作った（2026-12-03）。`demo/prep_assets.py` が 1920×1080 にそろえる。
 `raw/` が生成されたままの画像、`raw/` の外が下ごしらえした画像（ビルドで使うのはこちら）。
 
-方向性: 「夜明けの大陸を、一本の線路が貫く」。夜明け前の雲海 → 平原の一本の線路 → 山の頂に最初の光とトンネル → 晴れた朝の大渓谷 → 引きの空撮。
-色は彩度を落とした鋼色の青灰 → 冷たい朝の白い光 → 澄んだ緑と白い雲。紫・ネオン・ボケは使わない。
+方向性: 「夜の側から、昼の側へ」。架空の惑星を、本物の軌道写真のような質感で。
+夜の側（街の灯りが点々）→ 昼と夜の境目に最初の光 → 月面すれすれを飛ぶ → 昼の側の惑星が昇る → 引いて全体。
+色は、真っ黒な宇宙・硬い白い太陽光・地表の自然な色。大気は薄い線として描くだけ。
+星雲・紫・ネオン・光の粒（ボケ）は使わない。
 
-## 共通の文（各プロンプトの最後に付けた）
+## 共通の文（各プロンプトの最後に付ける）
 
-> Photorealistic cinematic matte painting of a fictional landscape, shot on large-format film with an anamorphic lens, subtle film grain, natural restrained color grade, deep atmospheric perspective, enormous sense of scale. 16:9 landscape. No purple, no magenta, no neon, no bokeh, no lens flare, no text, no logos, no people, no vehicles, no aircraft.
+> Photorealistic, like a real photograph taken from orbit with a full-frame camera and a sharp lens: true black space, hard white sunlight, physically accurate thin atmosphere, natural restrained colors, crisp fine detail, enormous sense of scale. 16:9 landscape. The planet is fictional: Earth-like but with unfamiliar continents (not Earth). No nebula, no purple, no magenta, no neon, no bokeh, no lens flare, no text, no logos, no people, no spacecraft.
 
-透過レイヤー（`*_near` など）は、直前に作った同じ組の主画像を参照画像として見せ、光と色をそろえてから、
-「transparent background (PNG with alpha)」で生成した。
+透過レイヤー（「透過」と書いたもの）は、背景を完全に透明にしたアルファ付き PNG。
+同じ惑星を描くものは、先に作った `op_planet` を参照画像として見せ、地表の色と質感をそろえる。
 
-## オープニング（雲海の上、夜明け前）
+## 星空（すべての場面の遠景）
 
-- `op_far` — Aerial view from high altitude before dawn. A vast fictional continent: a sea of clouds below, distant jagged mountain range rising above the clouds. Desaturated slate blue-grey palette, only a very thin pale warm line of light on the far horizon.
-- `op_mid`（透過） — Only a band of nearer billowing cloud tops filling the lower 40% of the frame, seen from above at predawn, in the same slate blue-grey light as the reference. Everything above the cloud band is fully transparent.
-- `op_near`（透過） — Only torn wisps of cloud drifting close to the camera, gathered at the left and right edges and the bottom of the frame. Transparent background.
+- `stars_far` — Deep space background only. Sparse, realistic stars of slightly different brightness and natural star colors (white, pale yellow, faint orange), a very faint grey-white band of the galaxy crossing diagonally from lower left to upper right with dark dust lanes. Mostly true black. No planet, no nebula colors.
 
-## 現在の自分（平原の一本の線路、夜明け前）
+## オープニング（夜の側の縁、日の出の直前）
 
-- `ima_master` — Aerial view from high altitude just below the clouds, before dawn. A vast dark plain stretches to a distant mountain range. A single straight railway line cuts across the plain from the bottom of the frame toward the mountains, slightly left of center. Far along the line, a tiny rural station with a few warm lights. Low mist lies in the hollows. Overcast sky with a faint, cold brightening near the horizon. Desaturated slate blue-grey palette; the station lights are the only warm color.
-- `ima_near`（透過） — Only soft drifting low mist and thin cloud wisps in the foreground, concentrated at the bottom and at the left and right edges, lit in the same cold predawn way. Transparent background.
+- `op_planet`（透過） — A huge fictional planet seen from orbit at night: its curved horizon arcs across the frame, the planet fills the lower 45% of the image. The night side is very dark with faint scattered warm city lights and faint clouds. A razor-thin layer of atmosphere glows along the limb, brightening to a small intense white-gold glow on the limb right of centre where the sun is about to rise. Everything above the atmosphere (space) is fully transparent.
 
-## 今、始めること（最初の光、トンネルへ）
+## 現在の自分（夜の側を見下ろす）
 
-- `hj_master` — Aerial view of a deep mountain valley at the moment of first light. The first pale sunlight just touches the snowy summits of a towering mountain wall, while the valley floor is still in cool blue shadow. A single railway line runs along the valley floor from the lower left and disappears into a dark arched tunnel portal at the foot of the sheer rock wall, right of center. Soft mist over a river. Cool blue shadows with pale warm (not pink) light on the peaks.
-- `hj_near`（透過） — Only dark silhouettes of tall conifer trees and a rocky outcrop in the immediate foreground at the left and right edges, slightly out of focus, in cool shadowed light. Transparent background.
+- `ima_planet`（透過） — Looking obliquely down from low orbit on the night side of the same planet. The surface fills the frame up to a curved horizon about 20% from the top; above the thin atmospheric glow line everything is fully transparent. Dark land and ocean, faint moonlit clouds, small clusters of warm orange city lights along a coastline and a river, mostly far apart. Calm, quiet, a little lonely.
 
-## トンネル（乗車の動画）
+## 今、始めること（昼と夜の境目、最初の光）
 
-- `tunnel_in` — Inside a long old stone-lined railway tunnel, camera low between the two rails looking straight ahead. The walls recede to a small bright opening far ahead, glowing with white morning daylight. Dim warm wall lamps at regular intervals, wet stone glistening. Strong one-point perspective with a centered vanishing point.
+- `hj_planet`（透過） — The same planet seen from orbit across the day–night terminator: the left half is still night with faint city lights, the right half is in fresh morning sunlight with long shadows from towering clouds and mountain ranges. The curved horizon is about 30% from the top, with the thin atmosphere brightly lit near the right where the sun has just risen. Space above the atmosphere fully transparent.
+- `hj_moon`（透過） — A small, rough, grey cratered moon, half lit by hard sunlight from the right, dark side to the left, seen fairly close. Place it at the lower left, about 45% of the frame height. Fully transparent background.
 
-## 30歳の私（晴れた朝の大渓谷）
+## 月面（動画の前半）
 
-- `vs_master` — Bright clear morning in a vast green river valley seen from high above. A long multi-arched stone viaduct carries a single railway line across the valley from the lower right toward distant blue mountains. A wide river winds below; forests and meadows; white cumulus clouds drifting at eye level; crisp clean air; deep blue sky. Natural daylight colors: fresh greens, white, clear blue. Not golden hour. Keep the left third of the frame calm (open sky and soft valley).
-- `vs_near`（透過） — Only a few soft white cumulus cloud fragments drifting in the foreground near the top corners and along the bottom edge, lit by clear morning sun. Transparent background.
+- `moon_surface` — Very low camera skimming just above the grey cratered surface of a small moon, looking toward its sharply curved horizon about 38% from the top of the frame. Hard sunlight from the front right, long black shadows, fine regolith texture, small craters and boulders in the foreground. The sky above the horizon is pure solid black (no stars, nothing else) so it can be masked.
 
-## まとめ（引きの空撮、昼）
+## 30歳の私（昼の側の惑星）
 
-- `mt_master` — Extremely high altitude daytime aerial looking toward a far horizon. Beneath scattered clouds that cast shadows lies a vast continent of forests, rivers and plains; a single thin railway line runs from the lower center all the way to the horizon. Calm and hopeful; bright but soft daylight; haze at the horizon; wide open sky in the upper half.
-- `mt_near`（透過） — Only scattered soft cloud fragments close to the camera, at the edges and bottom of the frame, in bright soft daylight. Transparent background.
+- `vs_planet`（透過） — The same planet in full daylight seen from near its moon: a vast sunlit planet rising, its centre at about 64% from the left of the frame and well below the bottom edge. The upper limb is a complete smooth arc that stays fully inside the frame: there must be black space above the planet's highest point and to the right of the planet, so the planet only touches the bottom edge of the image. The arc's highest point is about 18% from the top of the frame. Deep blue oceans, white swirling cloud systems, green and ochre continents, a thin bright blue atmosphere at the limb, lit by hard sunlight from the upper right. The left third of the frame is empty space. Space fully transparent.
+  （1 回目は惑星が右上の角で切れていて、動画で昇る途中に切れ目が見えたので、上の縁が画面内に収まる構図で作り直した）
+
+## まとめ（引いて全体）
+
+- `mt_planet`（透過） — The same planet seen from far away as a nearly full disc (gibbous, lit from the left), about 40% of the frame height, centred slightly above the middle, with its small grey moon a little to the lower right. Fully transparent background around them.

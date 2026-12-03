@@ -354,9 +354,17 @@ function transitionAnims(kind, dur, prevRoot, nextRoot) {
 function morph(prev, next, dur) {
   const anims = [];
   const o = { duration: dur, easing: MORPH_EASE, fill: "both" };
+  // stacking like PowerPoint: background, then the old slide fading out, then the new slide on top
+  // (its new shapes fade in, matched shapes move). The old slide never covers the new one.
+  const bg = document.createElement("div");
+  bg.className = "slide";
+  bg.style.background = fillCss(next.s.bg);
+  stage.insertBefore(bg, prev.root);
+  stage.appendChild(next.root);
   prev.root.style.background = "transparent";
+  next.root.style.background = "transparent";
   if (typeof prev.s.bg === "string" && typeof next.s.bg === "string" && prev.s.bg !== next.s.bg)
-    anims.push(next.root.animate([{ background: fillCss(prev.s.bg) }, { background: fillCss(next.s.bg) }], o));
+    anims.push(bg.animate([{ background: fillCss(prev.s.bg) }, { background: fillCss(next.s.bg) }], o));
   for (const [name, el] of next.byName) {
     const pel = prev.byName.get(name);
     const m = el._m;
@@ -367,11 +375,8 @@ function morph(prev, next, dur) {
     }
     const pm = pel._m;
     pel.getAnimations({ subtree: true }).forEach(x => x.cancel());
+    pel.style.visibility = "hidden";
     anims.push(el.animate([boxCss(pm), boxCss(m)], o));
-    // plain shapes (letterbox bars etc.) move along inside the fading old slide too, so the old
-    // slide's unmatched pictures never cover them; text and pictures would double, so hide those
-    if (m.kind !== "picture" && !m.text && !pm.text) anims.push(pel.animate([boxCss(pm), boxCss(m)], o));
-    else pel.style.visibility = "hidden";
     if (m.text && pm.text) {
       const same = JSON.stringify(m.text.map(p => p.runs.map(r => r.text))) === JSON.stringify(pm.text.map(p => p.runs.map(r => r.text)));
       const tx = el.querySelector(".tx");
@@ -427,7 +432,7 @@ function show(i, { animate = true } = {}) {
     if (transitioning && transitioning.view !== next) return;
     transitioning = null;
     anims.forEach(a => { try { a.cancel(); } catch (e) {} });
-    next.root.style.opacity = ""; next.root.style.clipPath = "";
+    next.root.style.opacity = ""; next.root.style.clipPath = ""; next.root.style.background = fillCss(next.s.bg);
     next.byName.forEach(el => { el.style.opacity = el._m.kind === "picture" ? el._m.alpha : ""; });
     stage.querySelectorAll(".slide").forEach(r => { if (r !== next.root) r.remove(); });
     stage.appendChild(next.root);
