@@ -8,7 +8,12 @@ about: the "!!name" (Morph object identity), xfrm, 3D camera rotation, alpha.
 from __future__ import annotations
 
 import copy
+import dataclasses
+import hashlib
 import io
+import json
+import os
+import shutil
 from dataclasses import dataclass
 from typing import Iterable, Optional, Sequence, Union
 from xml.sax.saxutils import escape, quoteattr
@@ -131,6 +136,29 @@ class Para:
 TextLike = Union[str, Run, Para, Sequence[Union[Para, Run]]]
 
 
+def _plain(v):
+    if v is None or isinstance(v, (str, int, float)):
+        return v
+    if isinstance(v, Gradient):
+        return {"grad": [list(x) for x in v.stops], "angle": v.angle}
+    if isinstance(v, (tuple, list)):
+        return [_plain(x) for x in v]
+    return v
+
+
+def _plain_text(text):
+    if text is None:
+        return None
+    if isinstance(text, (str, Run)):
+        paras = [Para([text if isinstance(text, Run) else Run(text)])]
+    elif isinstance(text, Para):
+        paras = [text]
+    else:
+        paras = [p if isinstance(p, Para) else Para([p]) for p in text]
+    return [{"align": p.align, "sb": p.space_before, "line": p.line, "bullet": p.bullet,
+             "runs": [dataclasses.asdict(r) for r in p.runs]} for p in paras]
+
+
 class Slide:
     def __init__(self, deck: "Deck", sl, bg=None):
         self.deck = deck
@@ -140,6 +168,8 @@ class Slide:
         self.transition_: Optional[Transition] = None
         self.names: dict[str, int] = {}
         self.text_spids: set[int] = set()
+        self.model: list[dict] = []     # plain-data mirror for the web player
+        self.bg = None
         if bg is not None:
             self.background(bg)
 
@@ -159,6 +189,7 @@ class Slide:
             cSld.remove(old)
         bg = _frag(f'<p:bg><p:bgPr>{fill_xml(fill)}<a:effectLst/></p:bgPr></p:bg>')[0]
         cSld.insert(0, bg)
+        self.bg = _plain(fill)
 
     # ---- generic shape ----------------------------------------------------
     def shape(self, name: str, x, y, w, h, *, geom="rect", fill=None, line=None,
@@ -180,6 +211,11 @@ class Slide:
               f'{self._txbody(text, anchor, inset, wrap, autofit, vert)}</p:sp>')
         self.tree.append(_frag(sp)[0])
         self.names[name] = sid
+        self.model.append({"kind": "shape", "id": sid, "name": name, "x": x, "y": y, "w": w, "h": h,
+                           "geom": geom, "fill": _plain(fill), "line": _plain(line), "rot": rot,
+                           "rot3d": _plain(rot3d), "glow": _plain(glow), "text": _plain_text(text),
+                           "anchor": anchor, "inset": list(inset), "adj": adj, "vert": vert,
+                           "wrap": wrap})
         if text is not None:
             self.text_spids.add(sid)
         return sid
@@ -209,6 +245,9 @@ class Slide:
             blip = el.find(".//a:blip", NSMAP)
             blip.append(_frag(f'<a:alphaModFix amt="{int(max(0, alpha)*100000)}"/>')[0])
         self.names[name] = pic.shape_id
+        data = path_or_bytes if isinstance(path_or_bytes, (bytes, bytearray)) else open(path_or_bytes, "rb").read()
+        self.model.append({"kind": "picture", "id": pic.shape_id, "name": name, "x": x, "y": y, "w": w,
+                           "h": h, "alpha": alpha, "rot": rot, "src": self.deck._asset(data, ".png")})
         return pic.shape_id
 
     def video(self, name, mp4_path, poster_png, x=0, y=0, w=W, h=H) -> int:
@@ -221,6 +260,9 @@ class Slide:
             self.sl._element.remove(t)
         self.names[name] = gf.shape_id
         self.timeline.media.append(gf.shape_id)
+        self.model.append({"kind": "video", "id": gf.shape_id, "name": name, "x": x, "y": y, "w": w,
+                           "h": h, "src": self.deck._asset_file(mp4_path),
+                           "poster": self.deck._asset(open(poster_png, "rb").read(), ".png")})
         return gf.shape_id
 
     # ---- text body --------------------------------------------------------
@@ -265,6 +307,7 @@ class Slide:
         return self
 
     def notes(self, text: str):
+        self.notes_text = text
         self.sl.notes_slide.notes_text_frame.text = text
         return self
 
@@ -294,12 +337,44 @@ class Deck:
         self.prs.slide_height = Emu(H * EMU)
         self.font = font
         self.slides: list[Slide] = []
+        self.assets: dict[str, object] = {}   # filename -> bytes | source path
         self._blank = self.prs.slide_layouts[6]
 
     def slide(self, bg="FFFFFF") -> Slide:
         s = Slide(self, self.prs.slides.add_slide(self._blank), bg)
         self.slides.append(s)
         return s
+
+    def _asset(self, data: bytes, ext: str) -> str:
+        name = "a_" + hashlib.sha1(data).hexdigest()[:12] + ext
+        self.assets[name] = bytes(data)
+        return name
+
+    def _asset_file(self, path: str) -> str:
+        name = os.path.basename(path)
+        self.assets[name] = path
+        return name
+
+    def export_web(self, out_dir: str, assets_prefix="media/") -> str:
+        """Write deck.json + media/ for the web player (player/index.html)."""
+        os.makedirs(os.path.join(out_dir, assets_prefix), exist_ok=True)
+        for name, src in self.assets.items():
+            dst = os.path.join(out_dir, assets_prefix, name)
+            if isinstance(src, bytes):
+                open(dst, "wb").write(src)
+            else:
+                shutil.copyfile(src, dst)
+        slides = []
+        for s in self.slides:
+            t = s.transition_
+            slides.append({"bg": s.bg, "shapes": s.model, "timeline": s.timeline.export(),
+                           "transition": dataclasses.asdict(t) if t else None,
+                           "notes": getattr(s, "notes_text", "")})
+        doc = {"w": W, "h": H, "font": self.font, "media": assets_prefix, "slides": slides}
+        path = os.path.join(out_dir, "deck.json")
+        with open(path, "w", encoding="utf-8") as f:
+            json.dump(doc, f, ensure_ascii=False, separators=(",", ":"))
+        return path
 
     def save(self, path):
         for s in self.slides:

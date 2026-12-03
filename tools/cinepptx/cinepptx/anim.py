@@ -41,6 +41,8 @@ class Effect:
     iterate_ms: Optional[int] = None  # by-letter delay (typewriter)
     letters: int = 0              # used to compute total time of iterate
     auto_reverse: bool = False
+    kind: str = ""                # factory name (for the web player export)
+    args: dict = field(default_factory=dict)
 
     def total(self) -> int:
         t = self.dur
@@ -249,6 +251,22 @@ class Timeline:
             self.groups[-1].subs.append([it])
         return self
 
+    def export(self) -> list:
+        """Plain-data form of the timeline (consumed by the web player)."""
+        out = []
+        for g in self.groups:
+            subs, t = [], 0
+            for sub in g.subs:
+                subs.append({"start": t, "items": [{
+                    "fx": it.fx.kind, "args": it.fx.args, "cls": it.fx.preset_class,
+                    "dur": it.fx.dur, "total": it.fx.total(), "spid": it.spid,
+                    "delay": it.delay, "para": list(it.para) if it.para else None,
+                    "accel": it.fx.accel, "decel": it.fx.decel, "repeat": it.fx.repeat,
+                    "autoRev": it.fx.auto_reverse, "iterate": it.fx.iterate_ms} for it in sub]})
+                t += self._sub_len(sub)
+            out.append({"auto": g.auto, "subs": subs, "len": t})
+        return out
+
     def empty(self) -> bool:
         return not self.groups and not self.media
 
@@ -339,3 +357,29 @@ class Timeline:
         bld = f"<p:bldLst>{bld}</p:bldLst>" if bld else ""
         return (f'<p:timing><p:tnLst><p:par><p:cTn id="1" dur="indefinite" restart="never" nodeType="tmRoot">'
                 f'<p:childTnLst>{main}{media}</p:childTnLst></p:cTn></p:par></p:tnLst>{bld}</p:timing>')
+
+
+# --------------------------------------------------------------------------
+# record factory name + arguments on every Effect (for exports)
+# --------------------------------------------------------------------------
+import functools as _ft
+import inspect as _insp
+
+
+def _recorded(fn):
+    sig = _insp.signature(fn)
+
+    @_ft.wraps(fn)
+    def wrap(*a, **k):
+        e = fn(*a, **k)
+        b = sig.bind(*a, **k)
+        b.apply_defaults()
+        e.kind, e.args = fn.__name__, dict(b.arguments)
+        return e
+    return wrap
+
+
+for _n in ("appear", "typewriter", "fade_in", "rise_in", "zoom_in", "wipe_in", "fade_out",
+           "disappear", "wipe_out", "fly_out", "scale", "fill_color", "spin", "transparency",
+           "motion", "media_play"):
+    globals()[_n] = _recorded(globals()[_n])

@@ -1,0 +1,526 @@
+<title>私の未来予想図 Web版</title>
+<meta name="claude:viewport-fit-sides" content="cover">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Noto+Sans+JP:wght@400;700&family=Noto+Serif+JP:wght@400;700&family=JetBrains+Mono:wght@400&display=swap">
+<style>
+/* Layout: one letterboxed 1920x1080 stage, scaled to the screen; a quiet control strip below. */
+:root {
+  --ink: #070b14;
+  --panel: rgba(14, 20, 36, .72);
+  --line: rgba(143, 163, 196, .28);
+  --text: #dce6f5;
+  --muted: #8fa3c4;
+  --accent: #6fe3ff;
+  --sans: "Noto Sans JP", "Hiragino Sans", "Yu Gothic UI", system-ui, sans-serif;
+  --serif: "Noto Serif JP", "Hiragino Mincho ProN", "Yu Mincho", serif;
+  --mono: "JetBrains Mono", "SF Mono", Consolas, monospace;
+  color-scheme: dark;
+}
+html, body { height: 100%; }
+body { background: #000; color: var(--text); font-family: var(--sans); overflow: hidden;
+  -webkit-user-select: none; user-select: none; -webkit-tap-highlight-color: transparent; }
+#app { position: relative; height: 100%; display: flex; flex-direction: column; }
+#viewport { position: relative; flex: 1; min-height: 0; overflow: hidden; touch-action: manipulation; cursor: pointer; }
+#stage { position: absolute; left: 0; top: 0; width: 1920px; height: 1080px; transform-origin: 0 0; overflow: hidden; background: var(--ink); }
+.slide { position: absolute; inset: 0; overflow: hidden; }
+.sh { position: absolute; box-sizing: border-box; transform-origin: 50% 50%; }
+.sh img, .sh video { width: 100%; height: 100%; display: block; object-fit: fill; }
+.tx { position: absolute; inset: 0; display: flex; flex-direction: column; box-sizing: border-box; }
+.tx .p { display: block; }
+.tx .p.bu { position: relative; }
+.tx .p.bu::before { content: attr(data-bu); position: absolute; left: -1.15em; }
+.ch { visibility: hidden; }
+#bar { display: flex; align-items: center; gap: 12px; padding-block: 8px;
+  padding-left: max(16px, env(safe-area-inset-left, 0px)); padding-right: max(16px, env(safe-area-inset-right, 0px));
+  font: 13px/1.2 var(--mono); color: var(--muted); background: #000; }
+#bar button { appearance: none; border: 1px solid var(--line); background: var(--panel); color: var(--text);
+  font: inherit; border-radius: 8px; min-width: 44px; height: 36px; padding: 0 12px; cursor: pointer; }
+#bar button:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+#bar button:active { background: rgba(111, 227, 255, .15); }
+#count { min-width: 64px; text-align: center; font-variant-numeric: tabular-nums; color: var(--text); }
+#scene { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+#hint { position: absolute; left: 50%; bottom: 18px; transform: translateX(-50%); padding: 8px 14px; border-radius: 999px;
+  background: rgba(0, 0, 0, .55); color: #fff; font-size: 13px; pointer-events: none; transition: opacity .6s; white-space: nowrap; }
+#loading { position: absolute; inset: 0; display: grid; place-items: center; background: var(--ink); color: var(--muted);
+  font: 14px var(--mono); z-index: 5; }
+#loading[hidden] { display: none !important; }
+@media (max-width: 520px) { #scene { display: none; } }
+</style>
+
+<div id="app">
+  <div id="viewport" aria-label="スライド。タップで進む、左端をタップで戻る">
+    <div id="stage"></div>
+    <div id="loading">読み込み中…</div>
+    <div id="hint">タップ / → で進む　　左端タップ / ← で戻る</div>
+  </div>
+  <div id="bar">
+    <button id="prev" type="button" aria-label="前へ">‹</button>
+    <span id="count">1 / 1</span>
+    <button id="next" type="button" aria-label="次へ">›</button>
+    <span id="scene"></span>
+    <button id="fs" type="button">全画面</button>
+  </div>
+</div>
+
+<script>
+(() => {
+"use strict";
+const FONT_MAP = { "Yu Gothic UI": "var(--sans)", "Yu Gothic": "var(--sans)", "Meiryo": "var(--sans)",
+  "Yu Mincho": "var(--serif)", "Consolas": "var(--mono)" };
+const SCENES = [[0, "1 退屈なスライド"], [2, "2 スライドが自分を直す"], [11, "3 3Dタイムライン"],
+  [20, "4 時間ジャンプ（動画）"], [21, "5 30歳の私 → まとめ"]];
+const MORPH_EASE = "cubic-bezier(.45,.05,.3,1)";
+const reduce = matchMedia("(prefers-reduced-motion: reduce)").matches;
+
+const stage = document.getElementById("stage");
+const viewport = document.getElementById("viewport");
+let deck, MEDIA = "";
+let cur = -1, curView = null;
+let running = [];        // finite animations of the current step
+let timers = [];
+let transitioning = null; // {anims, done}
+
+// ---------- helpers ------------------------------------------------------
+const rgba = (hex, a = 1) => {
+  const n = parseInt(hex.replace("#", ""), 16);
+  return `rgba(${n >> 16 & 255},${n >> 8 & 255},${n & 255},${Math.max(0, Math.min(1, a))})`;
+};
+const fontOf = f => FONT_MAP[f] || "var(--sans)";
+function fillCss(f) {
+  if (f == null) return "transparent";
+  if (typeof f === "string") return rgba(f);
+  if (f.grad) return `linear-gradient(${f.angle + 90}deg,${f.grad.map(s => `${rgba(s[1], s[2] ?? 1)} ${s[0] * 100}%`).join(",")})`;
+  return rgba(f[0], f[1]);
+}
+const ease = it => it.accel && it.decel ? "ease-in-out" : it.decel ? "cubic-bezier(.5,1,.89,1)" :
+  it.accel ? "cubic-bezier(.11,0,.5,0)" : "linear";
+const clamp = (v, a = 0, b = 1) => Math.max(a, Math.min(b, v));
+function later(fn, ms) { const t = setTimeout(fn, ms); timers.push(t); return t; }
+function clearTimers() { timers.forEach(clearTimeout); timers = []; }
+
+// geometry/style of a shape as animatable CSS (used for build + morph)
+function boxCss(m) {
+  const css = { left: m.x + "px", top: m.y + "px", width: Math.max(1, m.w) + "px", height: Math.max(1, m.h) + "px" };
+  const r3 = m.rot3d || [0, 0, 45];
+  const persp = Math.max(200, Math.max(m.w, m.h) * 1.6);
+  css.transform = `perspective(${persp.toFixed(1)}px) rotate(${m.rot || 0}deg) rotateX(${-r3[0]}deg) rotateY(${r3[1] > 180 ? r3[1] - 360 : r3[1]}deg)`;
+  if (m.kind === "picture") { css.opacity = m.alpha; return css; }
+  if (m.kind === "video") return css;
+  css.background = fillCss(m.fill);
+  if (m.line) { css.borderWidth = m.line[1] + "px"; css.borderColor = rgba(m.line[0], m.line[2] ?? 1); }
+  else { css.borderWidth = "0px"; css.borderColor = "transparent"; }
+  const mn = Math.min(m.w, m.h);
+  css.borderRadius = m.geom === "ellipse" ? "50%" : m.geom === "roundRect" ? (((m.adj && m.adj.adj) || 16667) / 100000 * mn) + "px" : "0px";
+  css.boxShadow = m.glow ? `0 0 ${m.glow[1]}px ${m.glow[1] / 3}px ${rgba(m.glow[0], m.glow[2])}` : "0 0 0 0 transparent";
+  return css;
+}
+function textCss(m) {
+  const t = m.text, base = t[0].runs[0] ? t[0].runs[0].size : 40;
+  const [l, tp, r, b] = m.inset || [0, 0, 0, 0];
+  return { fontSize: Math.max(0.5, base) + "px", padding: `${tp}px ${r}px ${b}px ${l}px` };
+}
+
+// ---------- build --------------------------------------------------------
+function build(i) {
+  const s = deck.slides[i];
+  const root = document.createElement("div");
+  root.className = "slide";
+  root.style.background = fillCss(s.bg);
+  const byId = new Map(), byName = new Map();
+  const typeTargets = new Set();
+  s.timeline.forEach(g => g.subs.forEach(sub => sub.items.forEach(it => { if (it.fx === "typewriter") typeTargets.add(it.spid); })));
+  for (const m of s.shapes) {
+    const el = document.createElement("div");
+    el.className = "sh";
+    Object.assign(el.style, boxCss(m));
+    if (m.kind === "shape") el.style.borderStyle = "solid";
+    if (m.kind === "picture") {
+      const img = document.createElement("img"); img.src = MEDIA + m.src; img.alt = ""; img.draggable = false; el.appendChild(img);
+    } else if (m.kind === "video") {
+      const v = document.createElement("video");
+      v.src = MEDIA + m.src; v.poster = MEDIA + m.poster; v.muted = true; v.playsInline = true;
+      v.setAttribute("playsinline", ""); v.setAttribute("muted", ""); v.preload = "auto";
+      el.appendChild(v); el._video = v;
+    } else if (m.text) {
+      el.appendChild(buildText(m, typeTargets.has(m.id)));
+    }
+    el._m = m;
+    byId.set(m.id, el); byName.set(m.name, el);
+    root.appendChild(el);
+  }
+  // hide shapes whose first effect is an entrance
+  const seen = new Set();
+  s.timeline.forEach(g => g.subs.forEach(sub => sub.items.forEach(it => {
+    const key = it.spid + ":" + (it.para ? it.para[0] : "*");
+    if (seen.has(key)) return; seen.add(key);
+    if (it.cls === "entr") { const t = target(byId, it); if (t && it.fx !== "typewriter") t.style.visibility = "hidden"; }
+  })));
+  return { i, s, root, byId, byName };
+}
+function buildText(m, splitChars) {
+  const tx = document.createElement("div");
+  tx.className = "tx";
+  Object.assign(tx.style, textCss(m));
+  tx.style.justifyContent = { t: "flex-start", ctr: "center", b: "flex-end" }[m.anchor] || "center";
+  if (m.vert) tx.style.writingMode = "vertical-rl";
+  const base = parseFloat(tx.style.fontSize) || 1;
+  m.text.forEach((p, pi) => {
+    const pd = document.createElement("div");
+    pd.className = "p" + (p.bullet ? " bu" : "");
+    pd.dataset.p = pi;
+    pd.style.textAlign = { l: "left", ctr: "center", r: "right" }[p.align] || "left";
+    pd.style.lineHeight = (1.2 * p.line).toString();
+    if (p.sb) pd.style.marginTop = (p.sb / base) + "em";
+    if (p.bullet) { pd.dataset.bu = p.bullet; pd.style.paddingLeft = (54 / base) + "em"; }
+    pd.style.whiteSpace = m.wrap === false ? "pre" : "pre-wrap";
+    p.runs.forEach(r => {
+      const sp = document.createElement("span");
+      sp.style.fontSize = (r.size / base) + "em";
+      sp.style.color = rgba(r.color, r.alpha);
+      sp.style.fontFamily = fontOf(r.font || deck.font);
+      sp.style.fontWeight = r.bold ? "700" : "400";
+      if (r.spacing) sp.style.letterSpacing = (r.spacing / r.size) + "em";
+      if (r.glow) sp.style.textShadow = `0 0 ${r.glow[1]}px ${rgba(r.glow[0], r.glow[2])}`;
+      if (splitChars) {
+        for (const c of Array.from(r.text)) { const ch = document.createElement("span"); ch.className = "ch"; ch.textContent = c; sp.appendChild(ch); }
+      } else sp.textContent = r.text;
+      pd.appendChild(sp);
+    });
+    tx.appendChild(pd);
+  });
+  return tx;
+}
+function target(byId, it) {
+  const el = byId.get(it.spid);
+  if (!el) return null;
+  if (it.para) return el.querySelector(`.p[data-p="${it.para[0]}"]`);
+  return el;
+}
+
+// ---------- effects ------------------------------------------------------
+function samplePath(path) {
+  const t = path.replace(/,/g, " ").trim().split(/\s+/);
+  const segs = []; let i = 0, cx = 0, cy = 0, sx = 0, sy = 0;
+  while (i < t.length) {
+    const c = t[i++];
+    if (c === "M") { cx = sx = +t[i++]; cy = sy = +t[i++]; }
+    else if (c === "L") { const x = +t[i++], y = +t[i++], ox = cx, oy = cy; segs.push(u => [ox + (x - ox) * u, oy + (y - oy) * u]); cx = x; cy = y; }
+    else if (c === "C") { const p = [cx, cy, +t[i], +t[i + 1], +t[i + 2], +t[i + 3], +t[i + 4], +t[i + 5]]; i += 6;
+      segs.push(u => { const v = 1 - u; return [v*v*v*p[0] + 3*v*v*u*p[2] + 3*v*u*u*p[4] + u*u*u*p[6], v*v*v*p[1] + 3*v*v*u*p[3] + 3*v*u*u*p[5] + u*u*u*p[7]]; });
+      cx = p[6]; cy = p[7]; }
+    else if (c === "E" || c === "Z") break;
+  }
+  const n = Math.max(2, segs.length * 12), out = [];
+  for (let k = 0; k <= n; k++) {
+    const g = k / n * segs.length, j = Math.min(segs.length - 1, Math.floor(g));
+    const [x, y] = segs.length ? segs[j](g - j) : [0, 0];
+    out.push({ translate: `${(x * 1920).toFixed(2)}px ${(y * 1080).toFixed(2)}px` });
+  }
+  return out;
+}
+const VIS = v => [{ visibility: v }, { visibility: v }];
+
+function runEffect(view, it, at) {
+  const el = target(view.byId, it);
+  if (!el) return [];
+  const m = view.byId.get(it.spid)._m;
+  const a = it.args || {}, d = Math.max(1, it.dur), delay = at + it.delay;
+  const o = { duration: d, delay, fill: "forwards", easing: ease(it) };
+  const list = [];
+  const anim = (kf, opt = {}) => { const x = el.animate(kf, { ...o, ...opt }); list.push(x); return x; };
+  const show = () => anim(VIS("visible"), { duration: 1, easing: "linear" });
+  const hideAtEnd = () => anim(VIS("hidden"), { duration: 1, delay: delay + d - 1, easing: "linear" });
+  const baseOp = el._m && el._m.kind === "picture" ? el._m.alpha : 1;
+  const wipeClip = dir => ({ left: "inset(0 100% 0 0)", right: "inset(0 0 0 100%)", up: "inset(100% 0 0 0)", down: "inset(0 0 100% 0)" })[dir];
+  switch (it.fx) {
+    case "appear": show(); break;
+    case "typewriter": {
+      el.style.visibility = "visible";
+      el.querySelectorAll(".ch").forEach((ch, k) => {
+        const x = ch.animate(VIS("visible"), { duration: 1, delay: delay + k * (it.iterate || 60), fill: "forwards" }); list.push(x);
+      });
+      break;
+    }
+    case "fade_in": show(); anim([{ opacity: 0 }, { opacity: baseOp }]); break;
+    case "rise_in": show(); anim([{ opacity: 0 }, { opacity: baseOp }]);
+      anim([{ translate: `0px ${(a.dist ?? .04) * 1080}px` }, { translate: "0px 0px" }]); break;
+    case "zoom_in": show(); anim([{ opacity: 0 }, { opacity: baseOp }]); anim([{ scale: `${a.frm ?? .3}` }, { scale: "1" }]); break;
+    case "wipe_in": show(); anim([{ clipPath: wipeClip(a.direction || "left") }, { clipPath: "inset(0 0 0 0)" }]); break;
+    case "fade_out": anim([{ opacity: baseOp }, { opacity: 0 }]); hideAtEnd(); break;
+    case "disappear": anim(VIS("hidden"), { duration: 1 }); break;
+    case "wipe_out": anim([{ clipPath: "inset(0 0 0 0)" }, { clipPath: wipeClip(a.direction || "right") }]); hideAtEnd(); break;
+    case "fly_out": {
+      const dir = a.direction || "left";
+      const dx = dir === "left" ? -(m.x + m.w) : dir === "right" ? 1920 - m.x : 0;
+      const dy = dir === "up" ? -(m.y + m.h) : dir === "down" ? 1080 - m.y : 0;
+      anim([{ translate: "0px 0px" }, { translate: `${dx}px ${dy}px` }]); hideAtEnd(); break;
+    }
+    case "scale": anim([{ scale: "1 1" }, { scale: `${a.sx} ${a.sy}` }]); break;
+    case "spin": anim([{ rotate: "0deg" }, { rotate: `${a.degrees}deg` }]); break;
+    case "transparency": anim([{ opacity: baseOp }, { opacity: 1 - a.to }]); break;
+    case "fill_color": anim([{ background: getComputedStyle(el).backgroundColor }, { background: rgba(a.color) }]); break;
+    case "motion": {
+      const inf = it.repeat === "indefinite";
+      const x = el.animate(samplePath(a.path), { duration: d, delay, fill: "both", easing: ease(it),
+        iterations: inf ? Infinity : (it.repeat ? +it.repeat : 1), direction: it.autoRev ? "alternate" : "normal" });
+      if (!inf) list.push(x); else view.loops.push(x);
+      break;
+    }
+    case "media_play": {
+      const v = view.byId.get(it.spid)._video;
+      if (v) later(() => { v.currentTime = 0; const p = v.play(); if (p) p.catch(() => {}); }, delay);
+      break;
+    }
+  }
+  return list;
+}
+
+function playGroup(view, g) {
+  const list = [];
+  g.subs.forEach(sub => sub.items.forEach(it => list.push(...runEffect(view, it, sub.start))));
+  running = list;
+  return g.len;
+}
+
+// ---------- transitions --------------------------------------------------
+function pathFrom(rects) { return `path('${rects.map(([x, y, w, h]) => `M${x.toFixed(1)} ${y.toFixed(1)}h${Math.max(0, w).toFixed(1)}v${h.toFixed(1)}h${(-Math.max(0, w)).toFixed(1)}Z`).join("")}')`; }
+function pathKF(fn, steps = 14) { const k = []; for (let s = 0; s <= steps; s++) k.push({ clipPath: pathFrom(fn(s / steps)) }); return k; }
+function wedges(spokes, p) {
+  const cx = 960, cy = 540, R = 1500, n = 24, parts = [];
+  for (let s = 0; s < spokes; s++) {
+    const a0 = -Math.PI / 2 + s * 2 * Math.PI / spokes, sweep = p * 2 * Math.PI / spokes;
+    let d = `M${cx} ${cy}`;
+    for (let k = 0; k <= n; k++) { const a = a0 + sweep * k / n; d += `L${(cx + R * Math.cos(a)).toFixed(1)} ${(cy + R * Math.sin(a)).toFixed(1)}`; }
+    parts.push(d + "Z");
+  }
+  return `path('${parts.join("")}')`;
+}
+const seeded = n => { let s = n; return () => (s = (s * 16807) % 2147483647) / 2147483647; };
+
+function transitionAnims(kind, dur, prevRoot, nextRoot) {
+  const o = { duration: dur, fill: "both", easing: "ease-in-out" };
+  const A = (el, kf, x = {}) => el.animate(kf, { ...o, ...x });
+  switch (kind) {
+    case "fade": case "dissolve": return [A(nextRoot, [{ opacity: 0 }, { opacity: 1 }])];
+    case "flash": return [A(nextRoot, [{ opacity: 0, filter: "brightness(0)" }, { opacity: 1, filter: "brightness(1)" }])];
+    case "push-left": return [A(nextRoot, [{ translate: "1920px 0" }, { translate: "0 0" }]), A(prevRoot, [{ translate: "0 0" }, { translate: "-1920px 0" }])];
+    case "wipe": return [A(nextRoot, [{ clipPath: "inset(0 100% 0 0)" }, { clipPath: "inset(0 0 0 0)" }])];
+    case "circle": return [A(nextRoot, [{ clipPath: "circle(0% at 50% 50%)" }, { clipPath: "circle(75% at 50% 50%)" }])];
+    case "ripple": return [A(nextRoot, [{ clipPath: "circle(0% at 50% 50%)", scale: "1.08" }, { clipPath: "circle(75% at 50% 50%)", scale: "1" }])];
+    case "checker": return [A(nextRoot, pathKF(p => {
+      const r = []; const cw = 192, chh = 180;
+      for (let y = 0; y < 6; y++) for (let x = 0; x < 10; x++) { const k = clamp(p * 2 - ((x + y) % 2)); r.push([x * cw, y * chh, cw * k, chh]); }
+      return r; }), { easing: "linear" })];
+    case "blinds": return [A(nextRoot, pathKF(p => Array.from({ length: 10 }, (_, i) => [i * 192, 0, 192 * p, 1080])), { easing: "ease-out" })];
+    case "bars": case "honeycomb": case "glitter": case "shred": {
+      const rnd = seeded(7), n = kind === "bars" ? 60 : 96, cells = [];
+      for (let i = 0; i < n; i++) cells.push(rnd() * .7);
+      return [A(nextRoot, pathKF(p => cells.map((t0, i) => {
+        if (kind === "bars") { const k = clamp((p - t0) / .3); return [0, i * 18, 1920 * (k > 0 ? 1 : 0) , 18 * k]; }
+        const cw = 160, ch = 135, x = (i % 12) * cw, y = Math.floor(i / 12) * ch, k = clamp((p - t0) / .3);
+        return [x + cw * (1 - k) / 2, y + ch * (1 - k) / 2, cw * k, ch * k];
+      }), 18), { easing: "linear" })];
+    }
+    case "wheel": case "wheel4": case "vortex": {
+      const sp = kind === "wheel" ? 1 : 4;
+      const k = []; for (let s = 0; s <= 16; s++) k.push({ clipPath: wedges(sp, s / 16) });
+      const list = [A(nextRoot, k, { easing: "linear" })];
+      if (kind === "vortex") list.push(A(nextRoot, [{ rotate: "-25deg", scale: "1.3" }, { rotate: "0deg", scale: "1" }]));
+      return list;
+    }
+    case "fracture": case "crush": case "origami": case "curtains":
+      return [A(nextRoot, [{ opacity: 0, scale: "1.18", filter: "blur(12px)" }, { opacity: 1, scale: "1", filter: "blur(0px)" }]),
+              A(prevRoot, [{ scale: "1" }, { scale: ".9" }])];
+    case "zoom": case "flythrough": case "warp":
+      return [A(nextRoot, [{ opacity: 0, scale: ".6" }, { opacity: 1, scale: "1" }])];
+    default: return [A(nextRoot, [{ opacity: 0 }, { opacity: 1 }])];
+  }
+}
+
+function morph(prev, next, dur) {
+  const anims = [];
+  const o = { duration: dur, easing: MORPH_EASE, fill: "both" };
+  prev.root.style.background = "transparent";
+  if (typeof prev.s.bg === "string" && typeof next.s.bg === "string" && prev.s.bg !== next.s.bg)
+    anims.push(next.root.animate([{ background: fillCss(prev.s.bg) }, { background: fillCss(next.s.bg) }], o));
+  for (const [name, el] of next.byName) {
+    const pel = prev.byName.get(name);
+    const m = el._m;
+    if (!pel || pel._m.kind !== m.kind) {
+      const op = m.kind === "picture" ? m.alpha : 1;
+      anims.push(el.animate([{ opacity: 0 }, { opacity: op }], o));
+      continue;
+    }
+    const pm = pel._m;
+    pel.getAnimations({ subtree: true }).forEach(x => x.cancel());
+    pel.style.visibility = "hidden";
+    anims.push(el.animate([boxCss(pm), boxCss(m)], o));
+    if (m.text && pm.text) {
+      const same = JSON.stringify(m.text.map(p => p.runs.map(r => r.text))) === JSON.stringify(pm.text.map(p => p.runs.map(r => r.text)));
+      const tx = el.querySelector(".tx");
+      if (same) {
+        anims.push(tx.animate([textCss(pm), textCss(m)], o));
+        const ns = tx.querySelectorAll(".p > span"), ps = pel.querySelectorAll(".tx .p > span");
+        ns.forEach((sp, k) => { if (ps[k]) anims.push(sp.animate([{ color: ps[k].style.color, textShadow: ps[k].style.textShadow || "0 0 0 transparent" },
+          { color: sp.style.color, textShadow: sp.style.textShadow || "0 0 0 transparent" }], o)); });
+      } else {
+        // text changed: cross-fade the old text inside the moving box
+        const ghost = pel.querySelector(".tx").cloneNode(true);
+        el.appendChild(ghost);
+        anims.push(ghost.animate([{ opacity: 1 }, { opacity: 0 }], { ...o, easing: "linear" }));
+        anims.push(tx.animate([{ opacity: 0 }, { opacity: 1 }], { ...o, easing: "linear" }));
+        later(() => ghost.remove(), dur + 30);
+      }
+    }
+  }
+  anims.push(prev.root.animate([{ opacity: 1 }, { opacity: 0 }], { ...o, easing: "linear" }));
+  return anims;
+}
+
+// ---------- navigation ---------------------------------------------------
+function finishRunning() { running.forEach(a => { try { a.finish(); } catch (e) {} }); running = []; }
+
+function show(i, { animate = true } = {}) {
+  if (i < 0 || i >= deck.slides.length) return;
+  clearTimers();
+  if (transitioning) { transitioning.anims.forEach(a => { try { a.finish(); } catch (e) {} }); transitioning.done(); }
+  finishRunning();
+  const prev = curView;
+  if (prev) prev.loops.forEach(a => a.pause());
+  const next = build(i);
+  next.loops = []; next.step = 0;
+  stage.appendChild(next.root);
+  if (prev) stage.appendChild(prev.root); // keep prev on top during the transition
+  cur = i; curView = next;
+  updateBar();
+  try { history.replaceState(null, "", "#s" + (i + 1)); } catch (e) {}
+  const t = next.s.transition;
+  let kind = animate && prev && t ? t.kind : "none";
+  let dur = t ? t.dur : 0;
+  if (reduce && kind !== "none") { kind = "fade"; dur = 250; }
+  let anims = [];
+  if (kind === "none" || kind === "cut") {
+  } else if (kind.startsWith("morph")) {
+    anims = morph(prev, next, dur);
+  } else {
+    stage.appendChild(next.root); // new slide on top for wipe-style transitions
+    anims = transitionAnims(kind, dur, prev.root, next.root);
+  }
+  const done = () => {
+    if (transitioning && transitioning.view !== next) return;
+    transitioning = null;
+    anims.forEach(a => { try { a.cancel(); } catch (e) {} });
+    next.root.style.opacity = ""; next.root.style.clipPath = "";
+    next.byName.forEach(el => { el.style.opacity = el._m.kind === "picture" ? el._m.alpha : ""; });
+    stage.querySelectorAll(".slide").forEach(r => { if (r !== next.root) r.remove(); });
+    stage.appendChild(next.root);
+    begin(next);
+  };
+  if (anims.length) {
+    transitioning = { anims, done, view: next };
+    Promise.all(anims.map(a => a.finished.catch(() => {}))).then(done);
+  } else done();
+}
+
+function begin(view) {
+  const g = view.s.timeline;
+  const t = view.s.transition;
+  const afterAuto = () => {
+    if (t && t.advance_after != null && view === curView) later(() => { if (view === curView) go(1); }, t.advance_after);
+  };
+  if (g.length && g[0].auto) {
+    view.step = 1;
+    const len = playGroup(view, g[0]);
+    later(() => { running = []; if (g.length === 1) afterAuto(); }, len + 20);
+  } else if (!g.length) afterAuto();
+}
+
+function go(dir) {
+  if (dir < 0) { show(cur - 1, { animate: false }); return; }
+  if (transitioning) { transitioning.anims.forEach(a => { try { a.finish(); } catch (e) {} }); return; }
+  const view = curView, g = view.s.timeline;
+  if (running.length && running.some(a => a.playState === "running" || a.playState === "pending")) {
+    finishRunning();
+    clearTimers();
+    if (view.step >= g.length) { go(1); }
+    return;
+  }
+  if (view.step < g.length) {
+    const len = playGroup(view, g[view.step]);
+    view.step++;
+    if (view.step === g.length) {
+      const t = view.s.transition;
+      later(() => { running = []; if (t && t.advance_after != null) later(() => go(1), t.advance_after); }, len + 20);
+    }
+    return;
+  }
+  show(cur + 1);
+}
+
+// ---------- chrome -------------------------------------------------------
+const countEl = document.getElementById("count"), sceneEl = document.getElementById("scene");
+function updateBar() {
+  countEl.textContent = `${cur + 1} / ${deck.slides.length}`;
+  let name = ""; for (const [s, n] of SCENES) if (cur >= s) name = n;
+  sceneEl.textContent = name;
+}
+function fit() {
+  const r = viewport.getBoundingClientRect();
+  const k = Math.min(r.width / 1920, r.height / 1080);
+  stage.style.transform = `translate(${(r.width - 1920 * k) / 2}px,${(r.height - 1080 * k) / 2}px) scale(${k})`;
+}
+addEventListener("resize", fit);
+new ResizeObserver(fit).observe(viewport);
+
+let touchX = null;
+viewport.addEventListener("touchstart", e => { touchX = e.touches[0].clientX; }, { passive: true });
+viewport.addEventListener("touchend", e => {
+  if (touchX == null) return;
+  const dx = e.changedTouches[0].clientX - touchX; touchX = null;
+  if (Math.abs(dx) > 50) { e.preventDefault(); go(dx < 0 ? 1 : -1); }
+});
+viewport.addEventListener("click", e => {
+  hideHint();
+  const r = viewport.getBoundingClientRect();
+  go(e.clientX - r.left < r.width * 0.2 ? -1 : 1);
+});
+addEventListener("keydown", e => {
+  if (["ArrowRight", "ArrowDown", "PageDown", " ", "Enter"].includes(e.key)) { e.preventDefault(); hideHint(); go(1); }
+  else if (["ArrowLeft", "ArrowUp", "PageUp", "Backspace"].includes(e.key)) { e.preventDefault(); go(-1); }
+  else if (e.key === "Home") show(0, { animate: false });
+});
+document.getElementById("prev").addEventListener("click", e => { e.stopPropagation(); go(-1); });
+document.getElementById("next").addEventListener("click", e => { e.stopPropagation(); hideHint(); go(1); });
+const fsBtn = document.getElementById("fs");
+const app = document.getElementById("app");
+const canFs = !!(app.requestFullscreen || app.webkitRequestFullscreen);
+if (!canFs) fsBtn.hidden = true;
+fsBtn.addEventListener("click", e => {
+  e.stopPropagation();
+  const on = document.fullscreenElement || document.webkitFullscreenElement;
+  try {
+    if (on) (document.exitFullscreen || document.webkitExitFullscreen).call(document);
+    else { const p = (app.requestFullscreen || app.webkitRequestFullscreen).call(app); if (p && p.catch) p.catch(() => {}); }
+  } catch (err) {}
+});
+const hint = document.getElementById("hint");
+function hideHint() { hint.style.opacity = "0"; }
+setTimeout(hideHint, 6000);
+
+// ---------- load ---------------------------------------------------------
+fetch("deck.json").then(r => r.json()).then(async d => {
+  deck = d; MEDIA = d.media;
+  const imgs = new Set();
+  d.slides.forEach(s => s.shapes.forEach(m => { if (m.kind === "picture") imgs.add(m.src); if (m.kind === "video") imgs.add(m.poster); }));
+  const loading = document.getElementById("loading");
+  let n = 0;
+  await Promise.all([...imgs].map(src => new Promise(res => { const im = new Image(); im.onload = im.onerror = () => { n++; loading.textContent = `読み込み中… ${n} / ${imgs.size}`; res(); }; im.src = MEDIA + src; })));
+  try { await document.fonts.ready; } catch (e) {}
+  loading.hidden = true;
+  fit();
+  const h = /^#s(\d+)$/.exec(location.hash);
+  show(h ? Math.min(d.slides.length, Math.max(1, +h[1])) - 1 : 0, { animate: false });
+}).catch(() => { document.getElementById("loading").textContent = "deck.json を読み込めませんでした。ページを再読み込みしてください。"; });
+})();
+</script>
