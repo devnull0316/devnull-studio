@@ -2,23 +2,23 @@
 <meta name="claude:viewport-fit-sides" content="cover">
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Noto+Sans+JP:wght@400;700&family=Noto+Serif+JP:wght@400;700&family=JetBrains+Mono:wght@400&display=swap">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Noto+Sans+JP:wght@400;700&family=Noto+Serif+JP:wght@400;700&display=swap">
 <style>
 /* Layout: one letterboxed 1920x1080 stage, scaled to the screen; a quiet control strip below. */
 :root {
-  --ink: #070b14;
-  --panel: rgba(14, 20, 36, .72);
-  --line: rgba(143, 163, 196, .28);
-  --text: #dce6f5;
-  --muted: #8fa3c4;
-  --accent: #6fe3ff;
+  --ink: #1b1f26;
+  --panel: #2a2f38;
+  --line: #3b414c;
+  --text: #eef0ea;
+  --muted: #a3a9b2;
+  --accent: #f39800;
   --sans: "Noto Sans JP", "Hiragino Sans", "Yu Gothic UI", system-ui, sans-serif;
   --serif: "Noto Serif JP", "Hiragino Mincho ProN", "Yu Mincho", serif;
-  --mono: "JetBrains Mono", "SF Mono", Consolas, monospace;
+  --mono: "Noto Sans JP", "Hiragino Sans", system-ui, sans-serif;
   color-scheme: dark;
 }
 html, body { height: 100%; }
-body { background: #000; color: var(--text); font-family: var(--sans); overflow: hidden;
+body { background: var(--ink); color: var(--text); font-family: var(--sans); overflow: hidden;
   -webkit-user-select: none; user-select: none; -webkit-tap-highlight-color: transparent; }
 #app { position: relative; height: 100%; display: flex; flex-direction: column; }
 #viewport { position: relative; flex: 1; min-height: 0; overflow: hidden; touch-action: manipulation; cursor: pointer; }
@@ -31,19 +31,19 @@ body { background: #000; color: var(--text); font-family: var(--sans); overflow:
 .tx .p.bu { position: relative; }
 .tx .p.bu::before { content: attr(data-bu); position: absolute; left: -1.15em; }
 .ch { visibility: hidden; }
-#bar { display: flex; align-items: center; gap: 12px; padding-block: 8px;
+#bar { display: flex; align-items: center; gap: 12px; padding-block: 10px;
   padding-left: max(16px, env(safe-area-inset-left, 0px)); padding-right: max(16px, env(safe-area-inset-right, 0px));
-  font: 13px/1.2 var(--mono); color: var(--muted); background: #000; }
+  font: 14px/1.2 var(--sans); color: var(--muted); background: var(--ink); border-top: 3px solid var(--accent); }
 #bar button { appearance: none; border: 1px solid var(--line); background: var(--panel); color: var(--text);
   font: inherit; border-radius: 8px; min-width: 44px; height: 36px; padding: 0 12px; cursor: pointer; }
 #bar button:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
-#bar button:active { background: rgba(111, 227, 255, .15); }
+#bar button:active { background: var(--line); }
 #count { min-width: 64px; text-align: center; font-variant-numeric: tabular-nums; color: var(--text); }
 #scene { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 #hint { position: absolute; left: 50%; bottom: 18px; transform: translateX(-50%); padding: 8px 14px; border-radius: 999px;
   background: rgba(0, 0, 0, .55); color: #fff; font-size: 13px; pointer-events: none; transition: opacity .6s; white-space: nowrap; }
 #loading { position: absolute; inset: 0; display: grid; place-items: center; background: var(--ink); color: var(--muted);
-  font: 14px var(--mono); z-index: 5; }
+  font: 14px var(--sans); z-index: 5; }
 #loading[hidden] { display: none !important; }
 @media (max-width: 520px) { #scene { display: none; } }
 </style>
@@ -67,9 +67,8 @@ body { background: #000; color: var(--text); font-family: var(--sans); overflow:
 (() => {
 "use strict";
 const FONT_MAP = { "Yu Gothic UI": "var(--sans)", "Yu Gothic": "var(--sans)", "Meiryo": "var(--sans)",
-  "Yu Mincho": "var(--serif)", "Consolas": "var(--mono)" };
-const SCENES = [[0, "1 退屈なスライド"], [2, "2 スライドが自分を直す"], [11, "3 3Dタイムライン"],
-  [20, "4 時間ジャンプ（動画）"], [21, "5 30歳の私 → まとめ"]];
+  "Yu Mincho": "var(--serif)", "Segoe UI": "var(--sans)" };
+let SCENES = [];
 const MORPH_EASE = "cubic-bezier(.45,.05,.3,1)";
 const reduce = matchMedia("(prefers-reduced-motion: reduce)").matches;
 
@@ -174,9 +173,13 @@ function buildText(m, splitChars) {
     if (p.sb) pd.style.marginTop = (p.sb / base) + "em";
     if (p.bullet) { pd.dataset.bu = p.bullet; pd.style.paddingLeft = (54 / base) + "em"; }
     pd.style.whiteSpace = m.wrap === false ? "pre" : "pre-wrap";
+    const psz = Math.max(0.5, ...p.runs.map(r => r.size));   // line box follows the paragraph's own size
+    pd.style.fontSize = (psz / base) + "em";
+    if (p.sb) pd.style.marginTop = (p.sb / psz) + "em";
+    if (p.bullet) pd.style.paddingLeft = (54 / psz) + "em";
     p.runs.forEach(r => {
       const sp = document.createElement("span");
-      sp.style.fontSize = (r.size / base) + "em";
+      sp.style.fontSize = (r.size / psz) + "em";
       sp.style.color = rgba(r.color, r.alpha);
       sp.style.fontFamily = fontOf(r.font || deck.font);
       sp.style.fontWeight = r.bold ? "700" : "400";
@@ -510,7 +513,7 @@ setTimeout(hideHint, 6000);
 
 // ---------- load ---------------------------------------------------------
 fetch("deck.json").then(r => r.json()).then(async d => {
-  deck = d; MEDIA = d.media;
+  deck = d; MEDIA = d.media; SCENES = d.scenes || [];
   const imgs = new Set();
   d.slides.forEach(s => s.shapes.forEach(m => { if (m.kind === "picture") imgs.add(m.src); if (m.kind === "video") imgs.add(m.poster); }));
   const loading = document.getElementById("loading");

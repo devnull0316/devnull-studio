@@ -281,8 +281,8 @@ class Timeline:
 
     @staticmethod
     def _sub_len(sub) -> int:
-        return max(it.delay + (it.fx.dur if it.fx.repeat == "indefinite" else it.fx.total())
-                   for it in sub)
+        # endless loops (ambient motion) never block the "after previous" chain
+        return max([it.delay + it.fx.total() for it in sub if it.fx.repeat != "indefinite"] + [0])
 
     # ---- XML --------------------------------------------------------------
     def to_xml(self, text_spids=frozenset()) -> str:

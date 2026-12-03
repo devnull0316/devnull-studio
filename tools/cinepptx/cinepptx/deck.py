@@ -370,7 +370,8 @@ class Deck:
             slides.append({"bg": s.bg, "shapes": s.model, "timeline": s.timeline.export(),
                            "transition": dataclasses.asdict(t) if t else None,
                            "notes": getattr(s, "notes_text", "")})
-        doc = {"w": W, "h": H, "font": self.font, "media": assets_prefix, "slides": slides}
+        doc = {"w": W, "h": H, "font": self.font, "media": assets_prefix, "slides": slides,
+               "scenes": getattr(self, "scenes", [])}
         path = os.path.join(out_dir, "deck.json")
         with open(path, "w", encoding="utf-8") as f:
             json.dump(doc, f, ensure_ascii=False, separators=(",", ":"))

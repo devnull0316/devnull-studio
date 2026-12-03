@@ -89,6 +89,13 @@ class Obj:
     min_px: float = 0.0                  # keep at least this size (stars)
     text: Optional[Callable[[float], object]] = None  # f(px_per_unit) -> TextLike
     alpha: float = 1.0
+    rot: float = 0.0                     # in-plane rotation (deg), added to camera roll
+
+
+def unproject(cam: "Cam", sx: float, sy: float, z: float = 0.0) -> tuple:
+    """Screen px -> world (x, y) on the plane at depth z (roll ignored)."""
+    k = cam.focal / (z - cam.z)
+    return cam.x + (sx - W / 2) / k, cam.y + (sy - H / 2) / k
 
 
 class World:
@@ -129,7 +136,7 @@ class World:
             if p.visible and depth < 2.5:
                 a *= max(0.0, (depth - 0.35) / 2.15)
             x, y = p.sx - w / 2, p.sy - h / 2
-            rot = cam.roll
+            rot = cam.roll + o.rot
             st = dict(o.style)
             rot3d = None
             if o.yaw or o.pitch:
