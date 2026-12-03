@@ -1,49 +1,56 @@
 """Technical demo: 「私の未来予想図 〜30歳の笑顔のために〜」
 
-Motif: a fictional railway, みらい線. The future is a route map; the talk is a ride.
+Visual direction: 夜明けの大陸を、一本の線路が貫く。
+Generated matte paintings (demo/assets, see prompts.md) are placed as picture layers at
+different depths in camera.World; Morph between camera keyframes gives real parallax.
 
   1. 退屈なスライド        plain Office look (the "before")
   2. スライドが自分を直す   auto-playing edit choreography + roulette of built-in transitions
-  3. みらい線の路線図       top-down map camera (Morph keyframes): zoom, pan, roll, parallax
-                           clouds, a train that follows the line, station-sign overlays
-  4. 乗車（動画）           cab-view MP4; starts black (tunnel), ends on a still frame
-  5. 30歳駅 / まとめ        vector content on the video's last frame, Morph into a route strip
+  3. 開幕 → 現在の自分 → 今、始めること
+                           title card, descent through a sea of clouds, a plain at dawn,
+                           first light and a tunnel portal; the camera dives into the tunnel
+  4. 乗車（動画）           2.5D video from the same layers (train_video.py); starts black,
+                           ends on exactly the next slide's layer composite
+  5. 30歳の私 → まとめ      the valley at morning, then a high aerial for the summary
 
-Run:  python demo/build_demo.py [out_dir]
+Run:  python demo/prep_assets.py      (once, after (re)generating images)
+      python demo/train_video.py build
+      python demo/build_demo.py build
 """
 from __future__ import annotations
 
 import io
-import math
 import os
-import random
 import sys
 
 from PIL import Image, ImageDraw
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, os.path.join(HERE, ".."))
+sys.path.insert(0, HERE)
 
-from cinepptx import Cam, Deck, Obj, Para, Run, World, fx  # noqa: E402
-from cinepptx.camera import unproject  # noqa: E402
-from cinepptx.video import glow_sprite  # noqa: E402
+from cinepptx import Cam, Deck, Gradient, Para, Run, W, H, fx  # noqa: E402
+import scenery  # noqa: E402
 
 OUT = sys.argv[1] if len(sys.argv) > 1 else os.path.join(HERE, "..", "build")
 os.makedirs(OUT, exist_ok=True)
 
-FONT = "Yu Gothic UI"          # Windows 8.1+
-FONT_OFFICE = "Yu Gothic"      # Japanese Office default body font (the "boring" look)
+FONT = "Yu Gothic UI"            # Windows 8.1+
+FONT_OFFICE = "Yu Gothic"        # Japanese Office default body font (the "boring" look)
 FONT_MINCHO = "Yu Mincho"
-FONT_LATIN = "Segoe UI"
+FONT_TITLE = "Yu Mincho Demibold"
+FONT_BODY = "Yu Gothic UI Semilight"
 
-INK = "222831"
-SUBINK = "5E6672"
-LINE = "F39800"                # みらい線のラインカラー
-LAND = "EEF0EA"
-BLOCK = ("DCE0D6", "E4E1D7", "D6DDD8")
-WATER = "BCD6E3"
-PARK = "CDE1C1"
-WHITE = "FFFFFF"
+PILLAR = "1E1E1E"                # the bar that grows during the self-edit
+PAPER = "F3F1EC"                 # warm white for type on images
+MIST = "C3C8CE"                  # secondary type
+DIM = "7D828A"                   # inactive labels
+LB = 136                         # letterbox bar height (1920x808 picture, ~2.37:1)
+
+TITLE = "私の未来予想図"
+SUB = "〜30歳の笑顔のために〜"
+AGENDA = ["現在の自分", "今、始めること", "30歳の私", "まとめ"]
+BARS = [180, 240, 210, 300, 330]
 
 deck = Deck(font=FONT)
 deck.scenes = []
@@ -57,9 +64,6 @@ def png_bytes(img: Image.Image) -> bytes:
     b = io.BytesIO()
     img.save(b, "PNG")
     return b.getvalue()
-
-
-CLOUD = png_bytes(glow_sprite(160, (255, 255, 255), core=0.0, falloff=1.4))
 
 
 def selection_png(w: int, h: int, pad=12) -> bytes:
@@ -147,7 +151,7 @@ for i in range(4):
     tl.add(fx.fade_out(300), s3[f"bar{i}"], "with" if i else "after", delay=400 + i * 90)
 tl.add(fx.fade_out(300), s3["chartcap"], "with", delay=400)
 grow, hb = 5.2, BARS[-1]
-tl.add(fx.fill_color(300, LINE), s3["bar4"], "after", delay=100)
+tl.add(fx.fill_color(300, PILLAR), s3["bar4"], "after", delay=100)
 tl.add(fx.scale(1300, 1.0, grow), s3["bar4"], "after")
 tl.add(fx.motion(f"M 0 0 L 0 {-(grow-1)*hb/2/1080:.4f} E", 1300), s3["bar4"], "with")
 tl.add(fx.fade_out(300), s3["axis"], "with", delay=600)
@@ -163,9 +167,9 @@ ROULETTE = [
     ("1B1B1B", "FFD400", FONT, "l", "checker", 520, "FFFFFF"),
     ("0E3B43", "F4EBDD", FONT_MINCHO, "ctr", "circle", 480, "9FD6D2"),
     ("FFFFFF", "111111", FONT_MINCHO, "ctr", "blinds", 430, "D0402A"),
-    ("5B1A8C", "FFFFFF", FONT, "ctr", "ripple", 430, "E4C7FF"),
+    ("E8E2D6", "1E2A24", FONT_MINCHO, "ctr", "ripple", 430, "5E6B63"),
     ("0D3B2A", "E9C46A", FONT, "r", "honeycomb", 480, "CFE8D8"),
-    ("C2185B", "FFFFFF", FONT, "l", "vortex", 560, "FFD1E1"),
+    ("9E2B25", "FFFFFF", FONT, "l", "vortex", 560, "F2C9C4"),
     ("FFFFFF", "1B1B1B", FONT_MINCHO, "ctr", "wheel4", 650, "6E6E6E"),
 ]
 for bg, col, font, align, kind, adv, subc in ROULETTE:
@@ -176,273 +180,257 @@ for bg, col, font, align, kind, adv, subc in ROULETTE:
     s.transition(kind, dur=600, advance_after=adv)
 
 # ==========================================================================
-# Scene 3 — みらい線の路線図 (top-down map camera)
+# Shared pieces for the cinematic part
 # ==========================================================================
-world = World()
-rng = random.Random(5)
+WORLDS = {k: scenery.world(k) for k in scenery.SETS}
+REST = scenery.REST
 
-ROUTE = [(-7, 1.5), (0, 0), (4, 0), (7, -3), (11, -3), (13.6, -3), (16, -0.5), (19, 1), (23, 1),
-         (25.5, 3.5), (28.5, 3.5), (31, 1), (36, 1)]
-TUNNEL = ((13.6, -3), (16, -0.5))  # underground stretch
-STATIONS = [  # key, label, romaji, pos, major
-    ("ima", "いま", "IMA", (0, 0), True),
-    ("hajime", "はじめ", "HAJIME", (11, -3), True),
-    ("mayoi", "まよい", "MAYOI", (17.5, 0.25), False),
-    ("tsuzuke", "つづけ", "TSUZUKE", (21.5, 1), False),
-    ("yorimichi", "よりみち", "YORIMICHI", (27, 3.5), False),
-    ("san", "30歳", "SANJUSSAI", (31, 1), True),
-]
-ST = {k: (lab, ro, pos, major) for k, lab, ro, pos, major in STATIONS}
-LW = 0.42  # line width (world units)
-
-# --- ground: blocks, river, parks, area names ---
-world.add(Obj("!!land", 14, 0, 0, 70, 44, style={"fill": LAND}))
-for i in range(150):
-    cx, cy = rng.uniform(-10, 38), rng.uniform(-12, 12)
-    w, h = rng.uniform(0.8, 2.6), rng.uniform(0.6, 2.0)
-    world.add(Obj(f"!!blk{i}", cx, cy, 0, w, h, style={"fill": rng.choice(BLOCK)}, rot=rng.choice([0, 0, 8, -6])))
+# slow ambient drift per depth class (path, ms). Only on slides that wait for a click:
+# an endless effect on an auto-advancing slide could keep PowerPoint from advancing.
+# Amplitudes stay small because Morph starts from the slide's static layout.
+DRIFT = {"near": ("M 0 0 L 0.014 -0.005 E", 9000), "mid": ("M 0 0 L 0.004 -0.0015 E", 13000),
+         "far": ("M 0 0 L -0.002 0 E", 17000)}
 
 
-def segment(name, a, b, width, fill, alpha=1.0):
-    (x0, y0), (x1, y1) = a, b
-    L = math.hypot(x1 - x0, y1 - y0)
-    ang = math.degrees(math.atan2(y1 - y0, x1 - x0))
-    return world.add(Obj(name, (x0 + x1) / 2, (y0 + y1) / 2, 0, L + 0.0001, width,
-                         style={"fill": (fill, alpha)}, rot=ang))
+def shot(s, key, cam, alpha=1.0):
+    """Render set `key` from `cam`. alpha<1 fades the whole set (used while dissolving
+    from one place to the next, so both sets keep moving during the Morph)."""
+    w = WORLDS[key]
+    ov = {o.name: {"alpha": o.alpha * alpha} for o in w.objs} if alpha < 1 else None
+    w.render(s, cam, overrides=ov)
 
 
-RIVER = [(2.5, -13), (3.5, -5), (5.6, 0.5), (5.2, 6), (6.5, 13)]
-for i in range(len(RIVER) - 1):
-    segment(f"!!riv{i}", RIVER[i], RIVER[i + 1], 1.3, WATER)
-    world.add(Obj(f"!!rivj{i}", *RIVER[i + 1], 0, 1.3, 1.3, style={"geom": "ellipse", "fill": WATER}))
-world.add(Obj("!!lake", 22, -6, 0, 6, 3.4, style={"geom": "ellipse", "fill": WATER}))
-for i, (x, y, w, h) in enumerate([(-3, -5, 4, 3), (9, 4, 4.5, 2.6), (29, -4, 5, 3), (17, 6, 3, 2.2)]):
-    world.add(Obj(f"!!park{i}", x, y, 0, w, h, style={"geom": "roundRect", "adj": {"adj": 30000}, "fill": PARK}))
-AREAS = [("ひかり町", -4, -8), ("みなと台", 8, 7.5), ("かぜの森", 29, -7), ("あおば", 20, 8.5), ("みずべ", 2, -10)]
-for i, (nm, x, y) in enumerate(AREAS):
-    world.add(Obj(f"!!area{i}", x, y, 0, 6, 1.0,
-                  text=lambda k, a, nm=nm: Para([Run(nm, 0.62 * k, "9AA197", alpha=a, spacing=0.12 * k)], align="ctr"),
-                  style={"anchor": "ctr"}))
-
-# --- the line ---
-for i in range(len(ROUTE) - 1):
-    a, b = ROUTE[i], ROUTE[i + 1]
-    under = a == TUNNEL[0]
-    segment(f"!!ln{i}", a, b, LW, LINE, alpha=0.35 if under else 1.0)
-    world.add(Obj(f"!!lnj{i}", *b, 0, LW, LW, style={"geom": "ellipse", "fill": LINE}))
-world.add(Obj("!!tunnel", 13.6, -3, 0, 0.9, 1.1,
-              style={"geom": "roundRect", "adj": {"adj": 50000}, "fill": "3A3F47"}))
-world.add(Obj("!!tunnel2", 16, -0.5, 0, 0.9, 1.1, rot=45,
-              style={"geom": "roundRect", "adj": {"adj": 50000}, "fill": "3A3F47"}))
-
-for key, lab, ro, (x, y), major in STATIONS:
-    r = 0.62 if major else 0.42
-    world.add(Obj(f"!!st_{key}", x, y, 0, r, r,
-                  style={"geom": "ellipse", "fill": WHITE, "line": (INK if major else LINE, 5 if major else 4),
-                         "line_ref_k": 60}))
-    world.add(Obj(f"!!stl_{key}", x, y + (1.15 if major else 0.85), 0, 4, 0.9,
-                  text=lambda k, a, lab=lab, major=major: Para(
-                      [Run(lab, (0.62 if major else 0.44) * k, INK, bold=major, alpha=a)], align="ctr"),
-                  style={"anchor": "ctr"}))
-
-world.add(Obj("!!train", 0, 0, 0, 1.25, 0.5, style={"geom": "roundRect", "adj": {"adj": 40000},
-                                                    "fill": INK, "line": (WHITE, 3), "line_ref_k": 60}))
-
-# clouds float between the camera and the map -> real parallax
-for i, (x, y, z, s) in enumerate([(3, -6, -9, 6), (-4, 6, -12, 8), (14, 5, -10, 7), (8, -9, -14, 9),
-                                  (24, -3, -11, 7), (33, 6, -9, 6), (19, -10, -13, 8)]):
-    world.add(Obj(f"!!cloud{i}", x, y, z, s, s * 0.6, kind="picture", style={"src": CLOUD}, alpha=0.9))
-
-# title plate, placed so it sits top-left in the overview shot
-CAM0 = Cam(14.5, 0.6, -36)
-k0 = CAM0.focal / 36
-tx, ty = unproject(CAM0, 700, 195)
-world.add(Obj("!!plate", tx, ty, 0, 1100 / k0, 270 / k0,
-              text=lambda k, a: [Para([Run("■ ", 0.56 * k, LINE, alpha=a), Run("みらい線　路線図", 0.56 * k, SUBINK, alpha=a)]),
-                                 Para([Run(TITLE, 1.9 * k, INK, bold=True, alpha=a)], space_before=0.12 * k),
-                                 Para([Run(SUB, 0.72 * k, SUBINK, alpha=a)], space_before=0.06 * k)],
-              style={"fill": WHITE, "line": ("C9CDC4", 2), "line_ref_k": k0, "anchor": "ctr",
-                     "inset": (0.9, 0.4, 0.9, 0.4)}))
+def veil(s, color):
+    """A full-frame haze on the bridge slide between two places: Morph fades it in while the
+    old place recedes and out while the new one arrives, so the mid-dissolve never looks muddy."""
+    s.rect("!!veil", 0, 0, W, H, fill=Gradient([(0, color, 0.8), (0.5, color, 0.92), (1, color, 0.85)], angle=90))
 
 
-def train_at(pos, ang):
-    return {"!!train": {"x": pos[0], "y": pos[1], "rot": ang}}
+def ambient(s, key):
+    for o in WORLDS[key].objs:
+        path, dur = DRIFT[o.name.split("_")[1]]
+        s.timeline.add(fx.motion(path, dur, accel=0.5, decel=0.5, repeat="indefinite", auto_reverse=True),
+                       s[o.name], "with")
 
 
-# ---- screen-space overlays ------------------------------------------------
-def route_indicator(s, cur):
-    s.text("!!ri_name", 90, 985, 240, 50, Para([Run("みらい線", 24, SUBINK, bold=True)]), anchor="ctr")
-    s.rect("!!ri_line", 340, 1007, 540, 6, fill=INK)
-    for i, (k, x) in enumerate([("ima", 340), ("hajime", 610), ("san", 880)]):
-        on = k == cur
-        s.ellipse(f"!!ri_dot{i}", x, 1010, 15, fill=LINE if on else WHITE, line=(INK, 4))
-        s.text(f"!!ri_lab{i}", x - 120, 1030, 240, 40,
-               Para([Run(ST[k][0], 22, INK if on else SUBINK, bold=on)], align="ctr"), anchor="t")
+def letterbox(s):
+    s.rect("!!lb_t", 0, 0, W, LB, fill="000000")
+    s.rect("!!lb_b", 0, H - LB, W, LB, fill="000000")
 
 
-def station_sign(s, key, x, y, w=720, prev="", nxt="", anim=True):
-    lab, ro = ST[key][0], ST[key][1]
-    panel = s.rect(f"!!sign_{key}", x, y, w, 290, fill=WHITE, line=("B9BEC6", 2),
-                   text=[Para([Run(lab, 104, INK, bold=True)], align="ctr"),
-                         Para([Run(ro, 30, "6E7580", font=FONT_LATIN, spacing=6)], align="ctr")],
-                   anchor="t", inset=(20, 18, 20, 0))
-    band = s.rect(f"!!band_{key}", x, y + 196, w, 26, fill=LINE)
-    pn = s.text(f"!!pn_{key}", x + 24, y + 226, w - 48, 56,
-                Para([Run(("← " + prev) if prev else " ", 26, INK)]), anchor="ctr")
-    nn = s.text(f"!!nn_{key}", x + 24, y + 226, w - 48, 56,
-                Para([Run((nxt + " →") if nxt else " ", 26, INK)], align="r"), anchor="ctr")
+PROGRESS = [("現在の自分", 1218, 110), ("今、始めること", 1372, 154), ("30歳の私", 1570, 100), ("まとめ", 1714, 66)]
+
+
+def progress(s, cur):
+    """chapter labels in the top bar; a 2px mark slides (Morph) under the current one"""
+    for i, (lab, x, w) in enumerate(PROGRESS):
+        on = i == cur
+        s.text(f"!!pg{i}", x - 10, 44, w + 20, 44,
+               Para([Run(lab, 22, PAPER if on else DIM, font=FONT_BODY, spacing=1)], align="ctr"),
+               anchor="ctr", wrap=False)
+    lab, x, w = PROGRESS[cur]
+    s.rect("!!pg_mark", x, 92, w, 2, fill=(PAPER, 0.8))
+
+
+def subtitle(s, text, name="subtitle", anim=True, delay=300):
+    t = s.text(name, 0, H - LB + 30, W, 76,
+               Para([Run(text, 32, PAPER, font=FONT_BODY, spacing=2)], align="ctr"), anchor="ctr")
     if anim:
-        s.timeline.add(fx.rise_in(600, 0.03), panel, "after", delay=150)
-        s.timeline.add(fx.wipe_in(500, "left"), band, "after")
-        s.timeline.add(fx.fade_in(400), pn, "with")
-        s.timeline.add(fx.fade_in(400), nn, "with")
-    return panel
+        s.timeline.add(fx.fade_in(900), t, "after", delay=delay)
+    return t
 
 
-def info_board(s, key, title, lines, x, y, w=720, anim=True):
-    paras = [Para([Run(title, 54, INK, bold=True)])]
-    paras += [Para([Run(ln, 36, "333A45")], space_before=22 if j == 0 else 12) for j, ln in enumerate(lines)]
-    b = s.rect(f"!!board_{key}", x, y, w, 130 + 62 * len(lines), fill=(WHITE, 0.94), line=("D3D7DD", 2),
-               text=paras, anchor="t", inset=(44, 34, 44, 30))
-    if anim:
-        s.timeline.add(fx.fade_in(400), b, "after", delay=100)
-        for j in range(len(lines)):
-            s.timeline.add(fx.rise_in(500, 0.015), b, "after", delay=60, para=(1 + j, 1 + j))
-    return b
+KANJI = {1: "一", 2: "二", 3: "三"}
 
 
-def map_slide(cam, *, trans="morph", dur=1800, advance=None, train=None, cur="ima", hide=None, notes=None,
-              bg=LAND, extra=None, plate=False):
-    s = deck.slide(bg)
-    world.render(s, cam, overrides=train or {}, hide=(hide or set()) | (set() if plate else {"!!plate"}))
-    route_indicator(s, cur)
-    if extra:
-        extra(s)
-    s.transition(trans, dur=dur, advance_after=advance)
-    if notes:
-        s.notes(notes)
-    return s
+def chapter(s, no, title, lines, side="l", m=150):
+    """Big Mincho heading + subtitle-like lines in the left (or right) third, on a soft shade
+    that falls off towards the middle of the picture."""
+    tl = s.timeline
+    r = side == "r"
+    al = "r" if r else "l"
+    stops = [(0, "000000", 0.62), (0.45, "000000", 0.34), (1, "000000", 0)]
+    shade = s.rect("shade", W - 1300 if r else 0, LB, 1300, H - 2 * LB, fill=Gradient(stops, angle=180 if r else 0))
+    bx = W - m - 1200 if r else m
+    label = s.text("ch_label", bx, 300, 1200, 46,
+                   Para([Run(f"第{KANJI[no]}章" if no else "終章", 30, MIST, font=FONT_MINCHO, spacing=18)], align=al),
+                   anchor="ctr", wrap=False)
+    rule = s.rect("ch_rule", W - m - 74 if r else m + 2, 362, 72, 2, fill=(PAPER, 0.75))
+    head = s.text("ch_head", bx + (6 if r else -6), 376, 1200, 180,
+                  Para([Run(title, 128, PAPER, font=FONT_MINCHO, spacing=4)], align=al), anchor="t", wrap=False)
+    body = s.text("ch_body", bx, 590, 1200, 300,
+                  [Para([Run(ln, 40, "E6E8EA", font=FONT_BODY, spacing=2)], align=al, space_before=0 if j == 0 else 30)
+                   for j, ln in enumerate(lines)], anchor="t")
+    tl.add(fx.fade_in(900), shade, "after", delay=0)
+    tl.add(fx.fade_in(700), label, "with", delay=250)
+    tl.add(fx.wipe_in(600, "right" if r else "left"), rule, "after")
+    tl.add(fx.rise_in(1100, 0.012), head, "with", delay=100)
+    for j in range(len(lines)):
+        tl.add(fx.rise_in(800, 0.01), body, "after", delay=150 if j == 0 else 250, para=(j, j))
 
 
-def at_station(key, sx=1380, sy=520, h=13.0, roll=0.0):
-    x, y = ST[key][2]
-    c = Cam(0, 0, -h, roll=roll)
-    k = c.focal / h
-    c.x, c.y = x - (sx - 960) / k, y - (sy - 540) / k
-    return c
+def title_text(s):
+    s.rect("!!tshade", 0, 300, W, 420,
+           fill=Gradient([(0, "000000", 0), (0.5, "000000", 0.42), (1, "000000", 0)], angle=90))
+    t = s.text("!!title", 0, 380, W, 200,
+               Para([Run(TITLE, 150, PAPER, font=FONT_TITLE, spacing=22)], align="ctr"), anchor="ctr", wrap=False)
+    u = s.text("!!sub", 0, 590, W, 80,
+               Para([Run(SUB, 46, MIST, font=FONT_MINCHO, spacing=12)], align="ctr"), anchor="ctr", wrap=False)
+    return t, u
 
 
-scene("3 みらい線の路線図")
-# plate alone on white == the overview's plate, so the roulette lands on the map
-s_r = deck.slide(WHITE)
-only = World()
-only.objs = [world.get("!!plate")]
-only.render(s_r, CAM0)
-s_r.transition("fracture", dur=900, advance_after=700)
-s_r.notes("テンプレートを試すように、標準の画面切り替えが次々と自動で流れる。")
+# ==========================================================================
+# Scene 3 — 開幕 → 現在の自分 → 今、始めること
+# ==========================================================================
+scene("3 開幕（雲海）")
+t1 = deck.slide("000000")
+letterbox(t1)
+tt, tu = title_text(t1)
+t1.timeline.add(fx.fade_in(1400), tt, "after", delay=200)
+t1.timeline.add(fx.fade_in(1000), tu, "after", delay=100)
+t1.transition("fracture", dur=900, advance_after=1200)
+t1.notes("タイトル。ここから先は映画のオープニングのように自動で進み、雲海の上で止まる。")
 
-map_slide(CAM0, dur=2000, train=train_at((0, 0), -12), plate=True, notes="路線図。ここから先はクリックで進む。")
-map_slide(at_station("ima"), dur=2000, train=train_at((0, 0), 0), cur="ima",
-          extra=lambda s: (station_sign(s, "ima", 120, 110, prev="ふりだし", nxt="はじめ"),
-                           info_board(s, "ima", "現在の自分",
-                                      ["毎日、それなりに忙しい", "好きなことは、ちゃんとある", "でも、まだ形になっていない"],
-                                      120, 470)),
-          notes="今の自分。")
-map_slide(Cam(5.4, -1.7, -8.5, roll=-30), dur=1300, advance=0, train=train_at((5.5, -1.5), -45), cur="hajime")
-map_slide(at_station("hajime"), dur=1300, train=train_at((11, -3), 0), cur="hajime",
-          extra=lambda s: (station_sign(s, "hajime", 120, 110, prev="いま", nxt="まよい"),
-                           info_board(s, "hajime", "今、始めること",
-                                      ["小さな習慣を、ひとつ続ける", "気になったら、まず行ってみる", "会いたい人に、会いに行く"],
-                                      120, 470)),
-          notes="今から始めること。")
-map_slide(Cam(23.5, 0.5, -24), dur=2200, train=train_at((12.6, -3), 0), cur="hajime",
-          extra=lambda s: s.rect("!!ahead", 120, 110, 980, 190, fill=(WHITE, 0.94), line=("D3D7DD", 2),
-                                 text=[Para([Run("この先は、トンネルの向こう", 54, INK, bold=True)]),
-                                       Para([Run("まよい・つづけ・よりみち を通って、30歳へ", 32, SUBINK)], space_before=12)],
-                                 anchor="ctr", inset=(44, 20, 44, 20)),
-          notes="先の駅を見せる。クリックでトンネルに入る。")
-clouds = {o.name for o in world.objs if o.name.startswith("!!cloud")}
+op0 = deck.slide("000000")
+shot(op0, "op", Cam(0, -0.2, -0.8))
+letterbox(op0)
+title_text(op0)
+ambient(op0, "op")
+op0.transition("morph", dur=3200)
+op0.notes("雲海の上。タイトルを読んだらクリック。")
 
+op1 = deck.slide("000000")
+shot(op1, "op", Cam(0.1, 1.9, 11.0))
+letterbox(op1)
+op1.transition("morph", dur=2200, advance_after=0)
 
-def blackout(s):
-    s.rect("!!black", 0, 0, 1920, 1080, fill="000000")
+scene("3 現在の自分")
+ima0 = deck.slide("000000")
+shot(ima0, "op", Cam(0.1, 2.3, 12.8), alpha=0)
+shot(ima0, "ima", Cam(-0.4, 0.5, 3.5))
+veil(ima0, "9AA4AE")
+letterbox(ima0)
+ima0.transition("morph", dur=1300, advance_after=0)
 
+ima1 = deck.slide("000000")
+shot(ima1, "ima", REST)
+letterbox(ima1)
+progress(ima1, 0)
+ambient(ima1, "ima")
+chapter(ima1, 1, "現在の自分", ["毎日、それなりに忙しい", "好きなことは、ちゃんとある", "でも、まだ形になっていない"], side="r")
+ima1.transition("morph", dur=2800)
+ima1.notes("雲の下に出ると、夜明け前の平原に一本の線路。今の自分。")
 
-map_slide(Cam(13.6, -3, -0.9, roll=-25), dur=1500, advance=0, train=train_at((13.4, -3), 0), cur="hajime",
-          hide=clouds, extra=blackout)
+ima2 = deck.slide("000000")
+shot(ima2, "ima", Cam(-1.8, -0.2, 6.5))
+letterbox(ima2)
+progress(ima2, 1)
+ima2.transition("morph", dur=1800, advance_after=0)
+
+scene("3 今、始めること")
+hj0 = deck.slide("000000")
+shot(hj0, "ima", Cam(-2.6, -0.3, 9.5), alpha=0)
+shot(hj0, "hj", Cam(0.6, 0.25, 2.2))
+veil(hj0, "A9B3BC")
+letterbox(hj0)
+progress(hj0, 1)
+hj0.transition("morph", dur=1300, advance_after=0)
+
+hj1 = deck.slide("000000")
+shot(hj1, "hj", REST)
+letterbox(hj1)
+progress(hj1, 1)
+ambient(hj1, "hj")
+chapter(hj1, 2, "今、始めること", ["小さな習慣を、ひとつ続ける", "気になったら、まず行ってみる", "会いたい人に、会いに行く"])
+hj1.transition("morph", dur=2600)
+hj1.notes("線路に沿って進むと、山の頂に最初の光。今から始めること。")
+
+# the tunnel portal in hj_far, in world units (rest camera, depth 40)
+PORTAL = ((1444 - W / 2) / (REST.focal / 40), (688 - H / 2) / (REST.focal / 40))
+
+hj2 = deck.slide("000000")
+shot(hj2, "hj", Cam(PORTAL[0] - 6.6, PORTAL[1] - 2.2, 7.0))
+letterbox(hj2)
+progress(hj2, 1)
+subtitle(hj2, "この先は、トンネルの向こう。", delay=500)
+hj2.transition("morph", dur=2400)
+hj2.notes("トンネルの口へ寄る。クリックで飛び込む（ここから動画まで自動）。")
+
+hj3 = deck.slide("000000")
+shot(hj3, "hj", Cam(PORTAL[0], PORTAL[1], 33.5, roll=-3))
+hj3.rect("!!black", 0, 0, W, H, fill="000000")
+letterbox(hj3)
+progress(hj3, 1)
+hj3.transition("morph", dur=1700, advance_after=0)
 
 # ==========================================================================
 # Scene 4 — 乗車（動画）
 # ==========================================================================
 scene("4 乗車（動画）")
-sys.path.insert(0, HERE)
 mp4, first, last = (os.path.join(OUT, n) for n in ("train.mp4", "train_first.png", "arrival.png"))
 if not os.path.exists(mp4):
     from train_video import render
     render(mp4, first, last)
-VIDEO_MS = 9000
+VIDEO_MS = 10000
 sv = deck.slide("000000")
 vid = sv.video("ride", mp4, first)
 sv.timeline.add(fx.media_play(VIDEO_MS), vid, "with")
+letterbox(sv)                  # bars and chapter labels stay on over the video: no pop at either end
+progress(sv, 2)
 sv.transition("none", advance_after=0)
-sv.notes("動画。トンネルを抜けて、途中の駅を通過し、30歳駅に止まる。触らずに待つ。")
+sv.notes("動画。トンネルを抜けて、朝の大渓谷へ。触らずに待つ。")
 
 # ==========================================================================
-# Scene 5 — 30歳駅 → まとめ
+# Scene 5 — 30歳の私 → まとめ
 # ==========================================================================
-scene("5 30歳駅 → まとめ")
-CLOUDS2 = [(260, 150, 300, 14000), (980, 90, 380, 18000), (1560, 190, 280, 16000)]
+scene("5 30歳の私")
+vs1 = deck.slide("000000")
+shot(vs1, "vs", REST)          # == the video's last frame (same World, same camera)
+letterbox(vs1)
+progress(vs1, 2)
+ambient(vs1, "vs")
+chapter(vs1, 3, "30歳の私", ["自分で選んだ場所で働いている", "大切な人たちと、よく笑っている", "休みの日は、少し遠くまで出かける"])
+vs1.transition("none")
+vs1.notes("動画の最後の絵と同じ重ね方なので、切れ目なく文字に戻る。30歳の私。")
 
+scene("5 まとめ")
+vs2 = deck.slide("000000")
+shot(vs2, "vs", Cam(-0.5, -1.2, 4.5), alpha=0)
+shot(vs2, "mt", Cam(0.2, 0.5, 2.0))
+veil(vs2, "EEF1F4")
+letterbox(vs2)
+progress(vs2, 3)
+vs2.transition("morph", dur=1600, advance_after=0)
 
-def arrival_base(s):
-    s.picture("bg", last, 0, 0, 1920, 1080)
-    for i, (x, y, w, dur) in enumerate(CLOUDS2):
-        c = s.picture(f"!!sky{i}", CLOUD, x - w / 2, y - w * 0.3, w, w * 0.6, alpha=0.55)
-        s.timeline.add(fx.motion("M 0 0 L 0.035 0 E", dur, accel=0.5, decel=0.5, repeat="indefinite",
-                                 auto_reverse=True), c, "with")
-
-
-e1 = deck.slide("000000")
-arrival_base(e1)
-station_sign(e1, "san", 600, 110, prev="よりみち", nxt="その先へ")
-info_board(e1, "san", "30歳の私",
-           ["自分で選んだ場所で働いている", "大切な人たちと、よく笑っている", "休みの日は、少し遠くまで出かける"],
-           600, 470)
-e1.transition("none")
-e1.notes("動画の最終フレームと同じ画像が背景なので、切れ目なく文字に戻る。")
-
-e2 = deck.slide("000000")
-arrival_base(e2)
-e2.rect("!!sign_san", 1500, 110, 300, 121, fill=WHITE, line=("B9BEC6", 2),
-        text=[Para([Run("30歳", 43, INK, bold=True)], align="ctr"),
-              Para([Run("SANJUSSAI", 12.5, "6E7580", font=FONT_LATIN, spacing=2.5)], align="ctr")],
-        anchor="t", inset=(8, 7, 8, 0))
-e2.rect("!!band_san", 1500, 192, 300, 11, fill=LINE)
-e2.rect("!!board_san", 120, 300, 1680, 580, fill=(WHITE, 0.95), line=("D3D7DD", 2))
-e2.text("sum_title", 140, 110, 1300, 170,
-        [Para([Run("まとめ", 30, INK, bold=True, spacing=4)]),
-         Para([Run("30歳の笑顔は、今日の一歩から。", 66, INK, bold=True)], space_before=8)], anchor="t")
-strip = e2.rect("strip", 300, 520, 1320, 10, fill=LINE)
-e2.timeline.add(fx.wipe_in(1400, "left"), strip, "after", delay=200)
-STRIP = [("ima", 300, "好きなことを\n言葉にする"), ("hajime", 760, "小さな習慣を\n続ける"),
-         ("mayoi", 1010, None), ("tsuzuke", 1160, None), ("yorimichi", 1310, None), ("san", 1620, "よく笑う\n毎日へ")]
-for i, (key, x, msg) in enumerate(STRIP):
-    major = msg is not None
-    r = 26 if major else 16
-    dot = e2.ellipse(f"sd{i}", x, 525, r, fill=WHITE, line=(INK if major else LINE, 6 if major else 5))
-    lab = e2.text(f"sl{i}", x - 150, 380 if major else 400, 300, 100,
-                  Para([Run(ST[key][0], 52 if major else 30, INK, bold=major)], align="ctr"), anchor="b")
-    e2.timeline.add(fx.zoom_in(350, 0.2), dot, "after" if i == 0 else "with", delay=0 if i == 0 else i * 180)
-    e2.timeline.add(fx.fade_in(350), lab, "with", delay=0 if i == 0 else i * 180)
-    if msg:
-        m = e2.text(f"sm{i}", x - 190, 570, 380, 150,
-                    [Para([Run(t, 34, "333A45")], align="ctr") for t in msg.split("\n")], anchor="t")
-        e2.timeline.add(fx.rise_in(500, 0.015), m, "with", delay=150 + i * 180)
-thanks = e2.text("thanks", 120, 770, 1680, 70,
-                 Para([Run("ご清聴ありがとうございました", 40, INK, bold=True)], align="ctr"), anchor="ctr")
-e2.timeline.add(fx.fade_in(900), thanks, "after", delay=500)
-e2.transition("morph", dur=1600)
-e2.notes("まとめ。路線が左から引かれて、駅が順に現れる。")
+mt1 = deck.slide("000000")
+shot(mt1, "mt", REST)
+letterbox(mt1)
+progress(mt1, 3)
+ambient(mt1, "mt")
+tl = mt1.timeline
+shade = mt1.rect("shade_b", 0, 400, W, H - LB - 400,
+                 fill=Gradient([(0, "000000", 0), (0.35, "000000", 0.42), (1, "000000", 0.55)], angle=90))
+lab = mt1.text("sum_label", 0, 440, W, 46,
+               Para([Run("終章　まとめ", 30, MIST, font=FONT_MINCHO, spacing=18)], align="ctr"), anchor="ctr")
+head = mt1.text("sum_head", 0, 496, W, 140,
+                Para([Run("30歳の笑顔は、今日の一歩から。", 92, PAPER, font=FONT_MINCHO, spacing=4)], align="ctr"),
+                anchor="ctr", wrap=False)
+tl.add(fx.fade_in(900), shade, "after")
+tl.add(fx.fade_in(700), lab, "with", delay=200)
+tl.add(fx.rise_in(1200, 0.012), head, "after")
+POINTS = [("好きなことを", "言葉にする"), ("小さな習慣を", "続ける"), ("よく笑う", "毎日へ")]
+for i, (a, b) in enumerate(POINTS):
+    cx = 560 + i * 400
+    if i:
+        rule = mt1.rect(f"sum_rule{i}", cx - 200, 700, 1, 104, fill=(PAPER, 0.4))
+        tl.add(fx.fade_in(500), rule, "with", delay=i * 260)
+    p = mt1.text(f"sum_pt{i}", cx - 190, 690, 380, 130,
+                 [Para([Run(a, 38, "E6E8EA", font=FONT_BODY, spacing=2)], align="ctr"),
+                  Para([Run(b, 38, "E6E8EA", font=FONT_BODY, spacing=2)], align="ctr", space_before=6)], anchor="t")
+    tl.add(fx.rise_in(800, 0.01), p, "after" if i == 0 else "with", delay=300 if i == 0 else i * 260)
+subtitle(mt1, "ご清聴ありがとうございました", name="thanks", delay=700)
+mt1.transition("morph", dur=2800)
+mt1.notes("高く上がって、大陸の端まで続く線路を見せる。まとめ。")
 
 path = os.path.join(OUT, "cinematic_demo.pptx")
 deck.save(path)

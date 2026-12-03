@@ -247,7 +247,8 @@ class Slide:
         self.names[name] = pic.shape_id
         data = path_or_bytes if isinstance(path_or_bytes, (bytes, bytearray)) else open(path_or_bytes, "rb").read()
         self.model.append({"kind": "picture", "id": pic.shape_id, "name": name, "x": x, "y": y, "w": w,
-                           "h": h, "alpha": alpha, "rot": rot, "src": self.deck._asset(data, ".png")})
+                           "h": h, "alpha": alpha, "rot": rot,
+                           "src": self.deck._asset(data, ".jpg" if data[:2] == bytes((0xFF, 0xD8)) else ".png")})
         return pic.shape_id
 
     def video(self, name, mp4_path, poster_png, x=0, y=0, w=W, h=H) -> int:
@@ -276,8 +277,10 @@ class Slide:
         else:
             paras = [p if isinstance(p, Para) else Para([p]) for p in text]
         l, t, r, b = inset
+        vert_a = f' vert="{vert}"' if vert else ""
+        fit = "<a:normAutofit/>" if autofit else "<a:noAutofit/>"
         body = (f'<a:bodyPr wrap="{"square" if wrap else "none"}" lIns="{e(l)}" tIns="{e(t)}" rIns="{e(r)}" '
-                f'bIns="{e(b)}" rtlCol="0"{f' vert="{vert}"' if vert else ""} anchor="{anchor}">{"<a:normAutofit/>" if autofit else "<a:noAutofit/>"}</a:bodyPr>')
+                f'bIns="{e(b)}" rtlCol="0"{vert_a} anchor="{anchor}">{fit}</a:bodyPr>')
         ps = []
         for p in paras:
             spc = f'<a:spcBef><a:spcPts val="{int(p.space_before*50)}"/></a:spcBef>' if p.space_before else ""
@@ -380,4 +383,10 @@ class Deck:
     def save(self, path):
         for s in self.slides:
             s.finalize()
+        # python-pptx's template carries its author's name and a 2013 date: clear them
+        import datetime
+        cp = self.prs.core_properties
+        cp.author = cp.last_modified_by = ""
+        cp.comments = ""
+        cp.created = cp.modified = datetime.datetime.now(datetime.timezone.utc).replace(microsecond=0, tzinfo=None)
         self.prs.save(path)

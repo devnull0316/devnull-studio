@@ -109,11 +109,27 @@ class World:
     def get(self, name) -> Obj:
         return next(o for o in self.objs if o.name == name)
 
-    def render(self, slide: Slide, cam: Cam, overrides: Optional[dict] = None,
-               hide: Optional[set] = None) -> dict:
-        """Project every object and add it to slide (far to near).
-        overrides: name -> dict of Obj field overrides for this keyframe.
-        Returns name -> Proj."""
+    def add_layer(self, name: str, src, depth: float, px_w: float, px_h: float,
+                  cx: float = 0.0, cy: float = 0.0, alpha: float = 1.0, ref: Optional["Cam"] = None,
+                  **kw) -> Obj:
+        """A flat picture layer (a matte-painting plane) at world depth `depth`.
+
+        Sized so that, seen from `ref` (default Cam()), one image pixel covers one
+        canvas pixel and the image centre sits at canvas (W/2+cx, H/2+cy).  Layers
+        at different depths then shift and scale by different amounts when the
+        camera moves -> real parallax, both in Morph keyframes and in video frames
+        rendered with the same layout()."""
+        ref = ref or Cam()
+        k = ref.focal / (depth - ref.z)
+        kw.setdefault("fog", (1e6, 2e6))
+        return self.add(Obj(name, ref.x + cx / k, ref.y + cy / k, depth, px_w / k, px_h / k,
+                            kind="picture", style={"src": src}, alpha=alpha, **kw))
+
+    def layout(self, cam: Cam, overrides: Optional[dict] = None,
+               hide: Optional[set] = None) -> list:
+        """Project every object (far to near).  Returns a list of
+        (obj, proj, x, y, w, h, alpha, rot) in canvas px.  render() turns this into
+        slide shapes; video.compose() turns the picture items into a frame."""
         overrides = overrides or {}
         hide = hide or set()
         items = []
@@ -123,9 +139,8 @@ class World:
             p = project(cam, o.x, o.y, o.z)
             items.append((p.depth, o, p))
         items.sort(key=lambda t: -t[0])
-        out = {}
+        out = []
         for depth, o, p in items:
-            out[o.name] = p
             w = max(o.w * p.k, o.min_px)
             h = max(o.h * p.k, o.min_px * (o.h / o.w if o.w else 1))
             fog0, fog1 = o.fog
@@ -135,8 +150,17 @@ class World:
             # objects too close blow up: let them grow (fly-through) but fade out
             if p.visible and depth < 2.5:
                 a *= max(0.0, (depth - 0.35) / 2.15)
-            x, y = p.sx - w / 2, p.sy - h / 2
-            rot = cam.roll + o.rot
+            out.append((o, p, p.sx - w / 2, p.sy - h / 2, w, h, a, cam.roll + o.rot))
+        return out
+
+    def render(self, slide: Slide, cam: Cam, overrides: Optional[dict] = None,
+               hide: Optional[set] = None) -> dict:
+        """Project every object and add it to slide (far to near).
+        overrides: name -> dict of Obj field overrides for this keyframe.
+        Returns name -> Proj."""
+        out = {}
+        for o, p, x, y, w, h, a, rot in self.layout(cam, overrides, hide):
+            out[o.name] = p
             st = dict(o.style)
             rot3d = None
             if o.yaw or o.pitch:

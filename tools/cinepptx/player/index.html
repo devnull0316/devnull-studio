@@ -1,8 +1,10 @@
+<!DOCTYPE html>
+<meta charset="utf-8">
 <title>私の未来予想図 Web版</title>
 <meta name="claude:viewport-fit-sides" content="cover">
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Noto+Sans+JP:wght@400;700&family=Noto+Serif+JP:wght@400;700&display=swap">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Noto+Sans+JP:wght@300;400;700&family=Noto+Serif+JP:wght@400;600;700&display=swap">
 <style>
 /* Layout: one letterboxed 1920x1080 stage, scaled to the screen; a quiet control strip below. */
 :root {
@@ -11,7 +13,7 @@
   --line: #3b414c;
   --text: #eef0ea;
   --muted: #a3a9b2;
-  --accent: #f39800;
+  --accent: #9aa1aa;
   --sans: "Noto Sans JP", "Hiragino Sans", "Yu Gothic UI", system-ui, sans-serif;
   --serif: "Noto Serif JP", "Hiragino Mincho ProN", "Yu Mincho", serif;
   --mono: "Noto Sans JP", "Hiragino Sans", system-ui, sans-serif;
@@ -66,8 +68,15 @@ body { background: var(--ink); color: var(--text); font-family: var(--sans); ove
 <script>
 (() => {
 "use strict";
-const FONT_MAP = { "Yu Gothic UI": "var(--sans)", "Yu Gothic": "var(--sans)", "Meiryo": "var(--sans)",
-  "Yu Mincho": "var(--serif)", "Segoe UI": "var(--sans)" };
+// Windows has the real Yu fonts (same metrics as PowerPoint); elsewhere fall back to Noto.
+const FONT_MAP = {
+  "Yu Gothic UI": ['"Yu Gothic UI", var(--sans)', 400],
+  "Yu Gothic UI Semilight": ['"Yu Gothic UI Semilight", "Yu Gothic UI", var(--sans)', 300],
+  "Yu Gothic UI Light": ['"Yu Gothic UI Light", "Yu Gothic UI", var(--sans)', 300],
+  "Yu Gothic": ['"Yu Gothic", var(--sans)', 400], "Meiryo": ["var(--sans)", 400],
+  "Yu Mincho": ['"Yu Mincho", var(--serif)', 400],
+  "Yu Mincho Demibold": ['"Yu Mincho Demibold", "Yu Mincho", var(--serif)', 600],
+  "Segoe UI": ['"Segoe UI", var(--sans)', 400] };
 let SCENES = [];
 const MORPH_EASE = "cubic-bezier(.45,.05,.3,1)";
 const reduce = matchMedia("(prefers-reduced-motion: reduce)").matches;
@@ -85,7 +94,8 @@ const rgba = (hex, a = 1) => {
   const n = parseInt(hex.replace("#", ""), 16);
   return `rgba(${n >> 16 & 255},${n >> 8 & 255},${n & 255},${Math.max(0, Math.min(1, a))})`;
 };
-const fontOf = f => FONT_MAP[f] || "var(--sans)";
+const fontOf = f => (FONT_MAP[f] || ["var(--sans)", 400])[0];
+const weightOf = f => (FONT_MAP[f] || ["", 400])[1];
 function fillCss(f) {
   if (f == null) return "transparent";
   if (typeof f === "string") return rgba(f);
@@ -182,7 +192,7 @@ function buildText(m, splitChars) {
       sp.style.fontSize = (r.size / psz) + "em";
       sp.style.color = rgba(r.color, r.alpha);
       sp.style.fontFamily = fontOf(r.font || deck.font);
-      sp.style.fontWeight = r.bold ? "700" : "400";
+      sp.style.fontWeight = r.bold ? "700" : String(weightOf(r.font || deck.font));
       if (r.spacing) sp.style.letterSpacing = (r.spacing / r.size) + "em";
       if (r.glow) sp.style.textShadow = `0 0 ${r.glow[1]}px ${rgba(r.glow[0], r.glow[2])}`;
       if (splitChars) {
@@ -357,8 +367,11 @@ function morph(prev, next, dur) {
     }
     const pm = pel._m;
     pel.getAnimations({ subtree: true }).forEach(x => x.cancel());
-    pel.style.visibility = "hidden";
     anims.push(el.animate([boxCss(pm), boxCss(m)], o));
+    // plain shapes (letterbox bars etc.) move along inside the fading old slide too, so the old
+    // slide's unmatched pictures never cover them; text and pictures would double, so hide those
+    if (m.kind !== "picture" && !m.text && !pm.text) anims.push(pel.animate([boxCss(pm), boxCss(m)], o));
+    else pel.style.visibility = "hidden";
     if (m.text && pm.text) {
       const same = JSON.stringify(m.text.map(p => p.runs.map(r => r.text))) === JSON.stringify(pm.text.map(p => p.runs.map(r => r.text)));
       const tx = el.querySelector(".tx");

@@ -1,29 +1,31 @@
-# 引き継ぎメモ（クラウド → デスクトップ）
+# 引き継ぎメモ
 
-## 現状
-- ブランチ: `claude/peaceful-hypatia-4lfp6y`
-- 生成: `python demo/train_video.py build` → `python demo/build_demo.py build`
-  → `build/cinematic_demo.pptx` と `build/web/`（Web プレイヤー用データ）
-- Web 版: `player/index.html` を `build/web/` に置いて配信すると再生できる。
-  claude.ai の Artifact として公開済み（https://claude.ai/artifact/7VE62BgDTo4euEtqUYfyan）
-- テーマ: 架空の鉄道「みらい線」。路線図カメラ（Morph）→ 乗車動画 → 30歳駅 → まとめ
+## 現状（2026-12-03）
+- ブランチ: `claude/peaceful-hypatia-4lfp6y`（push 先のリモートは devnull0316/devnull-studio）
+- 「安っぽい」との指摘を受けて、生成画像の 2.5D 演出に作り直した。
+  方向性は「夜明けの大陸を、一本の線路が貫く」（夜明け前 → 最初の光 → 朝 → 昼 を話の流れに重ねる）
+- テーマ：私の未来予想図 〜30歳の笑顔のために〜。構成：退屈なスライドが自分で直る → 開幕 → 現在の自分 → 今、始めること → 動画 → 30歳の私 → まとめ
+- 完成品: `dist/cinematic_demo.pptx`（24 枚、約 30 MB、画像 18 枚と MP4 1 本を埋め込み、外部参照なし）
 
-## ユーザーの最新フィードバック
-- 「安っぽい。もっと壮大でいい」
-- Codex の画像生成を使ってよい（デスクトップ側の Codex を使う想定）
-- それ以前の要望: AI っぽいデザインは避ける／内容は当たり障りなく、具体名・年齢は出さない（架空でもよい）
+## 作り方
+```
+python demo/prep_assets.py           # demo/assets/raw/ の生成画像 → レイヤー画像（作り直した時だけ）
+python demo/train_video.py build     # 動画（トンネル → 白く飛ぶ → 大渓谷、10 秒）
+python demo/build_demo.py build      # build/cinematic_demo.pptx と build/web/
+python demo/check_web.py build       # Web 版の各スライドの最終状態 → build/check/sheet.jpg
+python demo/check_web.py build --run # Web 版を最初から最後まで流し、各スライドに入った時刻を出す
+```
+- 生成画像の元とプロンプト: `demo/assets/raw/`、`demo/assets/prompts.md`（Codex の画像生成）
+- 場所ごとの層（遠景・中景・近景）と奥行き: `demo/scenery.py`。`camera.py` の `World.add_layer` で奥行き別に置く
+- 動画とスライドは同じ `World` / `Cam` / `layout()` から描くので、動画の最後の絵 = 次のスライド
 
-## 次にやること（案）
-1. **キービジュアルを画像生成で作る**（Codex の画像生成）
-   - 路線図の代わりに、架空の街と線路を見下ろす壮大な空撮（夕方〜朝焼けではなく、澄んだ昼か夜明け前の青）
-   - 同じ構図で、レイヤーを分けた画像（遠景の山・中景の街・近景の雲）を作り、
-     `World` に奥行き別の picture オブジェクトとして置く → Morph で本物の視差が出る
-   - 駅ごとのシーン画像（ホーム、トンネルの出口、30歳駅の広い景色）
-2. **乗車動画を画像ベースにする**: 生成画像を `train_video.py` で多層パララックス（2.5D）として動かし、
-   ズームとブラーで疾走感を出す。最後のフレームは次スライドの背景と一致させる（今と同じ方式）
-3. 文字のデザインは駅名標のモチーフを残しつつ、大きく、余白を多く
-4. 生成画像は `demo/assets/` に置き、`build_demo.py` から読む。.pptx は 1 ファイル完結のまま
+## 確認済み / 未確認
+- 確認済み: .pptx の構造（XML 整形式、外部参照 0、埋め込み、advTm）、Web プレイヤーでの通し再生（24 枚とも止まらない、動画後に自動で進む）、
+  切り替わりの途中の連写（黒帯が黒のまま、動画 → スライド 22 の段差なし）
+- **未確認: PowerPoint 実機での再生**。開発 PC に PowerPoint が無い。README の「実機検証チェックリスト」の表の右の列を埋める
+- 気になる点: 場所が変わる所の溶け方に画像の透明度を Morph で補間させている。PowerPoint が補間しなければ一瞬で替わる。
+  その場合は消える側の層を透明度 0 にせず、次のスライドから外す（`build_demo.py` の `shot(..., alpha=0)` の所）
 
 ## 注意
-- PowerPoint 実機（Windows / iPad アプリ）での再生はまだ未確認。README の「実機検証チェックリスト」参照
-- 無限ループのアニメーションは「直前の動作の後」のタイミング計算から除外済み（anim.py `_sub_len`）
+- 無限ループのアニメーション（層のゆっくりした漂い）は自動で進むスライドには置かない。「直前の動作の後」の時間計算からは除外済み（anim.py `_sub_len`）
+- Web プレイヤーを隠れたブラウザ枠で見るとタイマーが間引かれて遅れる。確認はヘッドレス Chromium（check_web.py）で

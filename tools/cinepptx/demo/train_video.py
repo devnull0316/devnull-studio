@@ -1,10 +1,19 @@
-"""Scene 4 video: a cab-view train ride on the fictional みらい線.
+"""シーン4の動画: トンネルを抜けて、朝の大渓谷へ（生成画像の 2.5D パララックス）。
 
-Rendered offline (numpy/PIL), so the .pptx only carries an MP4.
-Handoff contract:
-  * frame 0      == pure black  (the previous Morph keyframe dives into a tunnel)
-  * last ~1.2 s  == a still daylight frame, also saved as PNG and used as the
-                    next slide's background, so the cut to vector text is invisible.
+オフラインで描くので、.pptx には MP4 が 1 本入るだけ。
+  0.0-0.3 s  黒            直前のスライド（トンネルの口へ飛び込んで黒になる）と同じ
+  0.3-3.3 s  トンネル       1 枚のトンネル画像を遠近の式でゆがめて奥へ進む。
+                            一点透視の画像では、消失点から最寄りの面（壁・床・天井）までの
+                            距離 r が奥行きに反比例するので、カメラが Δ 進むと
+                            r_out = r_src / (1 - a r_src)（a は Δ に比例）。
+                            外側の壁ほど速く流れ、出口はなかなか近づかない＝本物の前進
+  3.3-4.1 s  出口           出口の光に寄りながら露出が上がって白く飛ぶ
+  4.1-8.9 s  渓谷           scenery の vs（遠景・中景・近景）を、Morph と同じ World / Cam で合成。
+                            近くから引きながら上がるクレーンの動き。層ごとに動く量が違う（視差）。
+                            速い間はシャッター区間のサンプルを平均したモーションブラー
+  8.9-10 s   静止           vs を REST カメラで見た絵＝次のスライド（World.render(REST)）と同じ
+
+Run:  python demo/train_video.py [out_dir]
 """
 from __future__ import annotations
 
@@ -13,216 +22,156 @@ import os
 import sys
 
 import numpy as np
-from PIL import Image, ImageDraw, ImageFont
+from PIL import Image
 
-sys.path.insert(0, os.path.join(os.path.dirname(__file__), ".."))
-from cinepptx.video import encode  # noqa: E402
+HERE = os.path.dirname(os.path.abspath(__file__))
+sys.path.insert(0, os.path.join(HERE, ".."))
+sys.path.insert(0, HERE)
+
+from cinepptx import Cam  # noqa: E402
+from cinepptx.video import compose, encode, load_layer  # noqa: E402
+import scenery  # noqa: E402
 
 W, H, FPS = 1920, 1080, 30
-SS = 2                         # supersampling factor
-DUR = 9.0
-FONT = "/usr/share/fonts/opentype/ipafont-gothic/ipag.ttf"
-LINE = (243, 152, 0)           # みらい線 line colour
-INK = (34, 40, 49)
-
-CAM_H = 1.7                    # eye height (m)
-FOC = 1250 * SS
-HOR = int(H * SS * 0.47)
-CX = W * SS / 2
-
-TUNNEL_EXIT = 45.0
-STATIONS = [(150, "まよい", "MAYOI"), (285, "つづけ", "TSUZUKE"), (405, "よりみち", "YORIMICHI")]
-TOTAL = 520.0
+DUR = 10.0
+T_BLACK, T_TUNNEL_END, T_EXIT_END, T_SETTLE = 0.30, 3.30, 4.10, 8.90
+SHUTTER = 0.5                    # fraction of a frame interval the "shutter" is open
 
 
-def P(x, y, d):
-    """world (lateral x, height y, forward distance d) -> supersampled screen"""
-    d = max(d, 0.05)
-    return (CX + FOC * x / d, HOR + FOC * (CAM_H - y) / d)
+def smooth(x):
+    x = min(1.0, max(0.0, x))
+    return x * x * (3 - 2 * x)
 
 
-def sign_img(name, roma, prev, nxt):
-    w, h = 900, 420
-    im = Image.new("RGB", (w, h), (255, 255, 255))
-    d = ImageDraw.Draw(im)
-    f_big = ImageFont.truetype(FONT, 150)
-    f_rom = ImageFont.truetype(FONT, 46)
-    f_sm = ImageFont.truetype(FONT, 40)
-    d.text((w / 2, 140), name, font=f_big, fill=INK, anchor="mm")
-    d.text((w / 2, 250), roma, font=f_rom, fill=(110, 116, 125), anchor="mm")
-    d.rectangle([0, 300, w, 340], fill=LINE)
-    d.text((30, 385), "← " + prev, font=f_sm, fill=INK, anchor="lm")
-    d.text((w - 30, 385), nxt + " →", font=f_sm, fill=INK, anchor="rm")
-    d.rectangle([0, 0, w - 1, h - 1], outline=(150, 150, 150), width=4)
-    return im
+# ---------------------------------------------------------------- tunnel ----
+class Tunnel:
+    def __init__(self, path):
+        import cv2
+        im = np.asarray(Image.open(path).convert("RGB"), np.float32)
+        if im.shape[:2] != (H, W):
+            im = cv2.resize(im, (W, H), interpolation=cv2.INTER_LANCZOS4)
+        self.img = im
+        # vanishing point = the brightest blob (the exit), searched near the centre
+        lum = cv2.GaussianBlur(im.mean(axis=2), (0, 0), 25)
+        y0, y1, x0, x1 = int(H * .3), int(H * .75), int(W * .3), int(W * .7)
+        vy, vx = np.unravel_index(np.argmax(lum[y0:y1, x0:x1]), (y1 - y0, x1 - x0))
+        self.v = (x0 + vx, y0 + vy)
+        ys, xs = np.mgrid[0:H, 0:W].astype(np.float32)
+        self.dx, self.dy = xs - self.v[0], ys - self.v[1]
+        # box-tunnel model: depth is inversely proportional to the distance from the vanishing
+        # point measured against the nearest surface (walls |dx|/WALL, floor dy, ceiling -dy/CEIL).
+        # Lines through V stay straight (rails) and so do lines at one depth (sleepers).
+        WALL, CEIL = 1.6, 1.0
+        self.r = np.maximum(np.maximum(np.abs(self.dx) / WALL, self.dy), -self.dy / CEIL)
+        self.rmax = float(self.r.max())
+
+    def sample(self, a, zoom):
+        """a: forward travel (0 = the photo as is); zoom: extra magnification about the exit."""
+        import cv2
+        k = 1.0 / ((1.0 + a * self.r / self.rmax) * zoom)
+        mx = (self.v[0] + self.dx * k).astype(np.float32)
+        my = (self.v[1] + self.dy * k).astype(np.float32)
+        return cv2.remap(self.img, mx, my, cv2.INTER_LINEAR, borderMode=cv2.BORDER_REFLECT_101)
 
 
-def sky_ground() -> np.ndarray:
-    hh = H * SS
-    ww = W * SS
-    img = np.zeros((hh, ww, 3), np.float32)
-    ys = np.arange(hh)[:, None]
-    t = np.clip(ys / HOR, 0, 1)
-    sky = (1 - t) * np.array([104, 166, 214]) + t * np.array([226, 238, 243])
-    g = np.clip((ys - HOR) / (hh - HOR), 0, 1)
-    grass = (1 - g) * np.array([150, 176, 128]) + g * np.array([92, 136, 70])
-    img += np.where(ys < HOR, sky, grass)[:, None, :]
-    return img
+def tunnel_state(t):
+    """forward travel a(t) and zoom(t) for t in [T_BLACK, T_EXIT_END]"""
+    u = (t - T_BLACK) / (T_TUNNEL_END - T_BLACK)
+    a = 3.4 * (0.35 * u + 0.65 * u * u)                   # accelerating
+    e = max(0.0, (t - (T_TUNNEL_END - 0.6)) / (T_EXIT_END - T_TUNNEL_END + 0.6))
+    zoom = 1.0 + 7.0 * e ** 2.2                            # rush into the exit
+    return a, zoom
 
 
-def hills(base: np.ndarray):
-    im = Image.fromarray(base.astype(np.uint8))
-    d = ImageDraw.Draw(im)
-    ww = W * SS
-    rng = np.random.default_rng(3)
-    for layer, (col, amp, off) in enumerate([((182, 198, 206), 60, 0), ((160, 182, 176), 38, 9)]):
-        pts = [(0, HOR)]
-        for x in range(0, ww + 40, 40):
-            y = HOR - SS * (off + amp * (0.5 + 0.5 * math.sin(x / (ww / (3 + layer * 2)) + layer * 2))
-                            + 12 * rng.random())
-            pts.append((x, y))
-        pts.append((ww, HOR))
-        d.polygon(pts, fill=col)
-    # soft clouds
-    for cx, cy, r in [(0.18, 0.12, 120), (0.32, 0.2, 80), (0.7, 0.1, 140), (0.85, 0.24, 90)]:
-        for k in range(6):
-            dx = (k - 2.5) * r * 0.55 * SS
-            rr = r * SS * (0.55 + 0.25 * math.sin(k * 1.7))
-            x0, y0 = cx * ww + dx, cy * H * SS
-            d.ellipse([x0 - rr, y0 - rr * 0.6, x0 + rr, y0 + rr * 0.6], fill=(246, 249, 251))
-    return np.asarray(im, np.float32)
+# ---------------------------------------------------------------- valley ----
+C0 = Cam(1.15, -0.55, 6.2, roll=-2.4)        # close over the viaduct, just after the exit
 
 
-def speed_profile(n):
-    ts = np.linspace(0, 1, n)
-    v = np.interp(ts, [0, .12, .3, .62, .78, .87, 1], [10, 30, 70, 70, 22, 0, 0])
-    s = np.cumsum(v)
-    return s / s[-1] * TOTAL
+def valley_cam(t):
+    s = (t - T_EXIT_END) / (T_SETTLE - T_EXIT_END)
+    s = min(1.0, max(0.0, s))
+    u = 1 - (1 - s) ** 3                       # fast, then settle (ease-out cubic)
+    return C0.lerp(scenery.REST, u), s
+
+
+def exposure(t):
+    """0..1 white-out around the tunnel exit"""
+    if t < T_TUNNEL_END - 0.5:
+        return 0.0
+    if t < 3.95:
+        return smooth((t - (T_TUNNEL_END - 0.5)) / (3.95 - (T_TUNNEL_END - 0.5))) ** 1.6
+    e = 1 - smooth((t - 3.95) / 0.95)
+    return e if e > 1e-3 else 0.0
+
+
+def bloom(img, strength):
+    import cv2
+    if strength <= 0:
+        return img
+    hi = np.maximum(img - 170.0, 0)
+    b = cv2.GaussianBlur(hi, (0, 0), 22) + 0.5 * cv2.GaussianBlur(hi, (0, 0), 60)
+    return img + b * strength
 
 
 def render(out_mp4, out_first, out_last):
-    n = int(DUR * FPS)
-    s_all = speed_profile(n)
-    base = hills(sky_ground())
-    signs = {}
-    names = ["いま", "はじめ"] + [s[1] for s in STATIONS] + ["30歳"]
-    for i, (pos, nm, ro) in enumerate(STATIONS):
-        signs[pos] = sign_img(nm, ro, names[i + 1], names[i + 3])
-    last = None
+    n = int(round(DUR * FPS))
+    tun = Tunnel(scenery.asset("tunnel_in"))
+    vs = scenery.world("vs")
+    images = {o.style["src"]: load_layer(o.style["src"]) for o in vs.objs}
+    rest = compose(vs, scenery.REST, images)
+    rest_u8 = np.clip(rest, 0, 255).astype(np.uint8)
+    dt = 1.0 / FPS
 
     def frame(f):
-        s = s_all[f]
-        im = Image.fromarray(base.astype(np.uint8))
-        d = ImageDraw.Draw(im)
-        far = 900
-        # ballast band
-        d.polygon([P(-1.7, 0, 1.0), P(1.7, 0, 1.0), P(1.7, 0, far), P(-1.7, 0, far)], fill=(150, 146, 140))
-        # sleepers
-        sp = 0.62
-        first = math.ceil((s + 1.0) / sp)
-        for i in range(first + int(140 / sp), first - 1, -1):
-            dd = i * sp - s
-            if dd < 0.9:
-                continue
-            d.polygon([P(-1.15, 0, dd), P(1.15, 0, dd), P(1.15, 0, dd + 0.24), P(-1.15, 0, dd + 0.24)],
-                      fill=(104, 88, 76))
-        # rails
-        for xr in (-0.75, 0.75):
-            d.polygon([P(xr - 0.035, 0.15, 1.0), P(xr + 0.035, 0.15, 1.0), P(xr + 0.035, 0.15, far),
-                       P(xr - 0.035, 0.15, far)], fill=(214, 216, 220))
-        # objects along the track, far -> near
-        objs = []
-        for k in range(int(s // 50) - 1, int((s + 600) // 50) + 1):
-            dd = k * 50 - s
-            if 1.5 < dd < 600:
-                objs.append((dd, "pole", None))
-        for pos, img in signs.items():
-            for side_off in (0,):
-                dd = pos - s
-                if 1.0 < dd < 700:
-                    objs.append((dd, "station", img))
-        objs.sort(key=lambda o: -o[0])
-        for dd, kind, img in objs:
-            if kind == "pole":
-                for xp in (2.6, -2.6):
-                    a, b = P(xp - 0.12, 0, dd), P(xp + 0.12, 6.0, dd)
-                    d.rectangle([min(a[0], b[0]), b[1], max(a[0], b[0]), a[1]], fill=(96, 100, 106))
-                    c1, c2 = P(xp, 5.6, dd), P(0, 5.6, dd)
-                    d.line([c1, c2], fill=(96, 100, 106), width=max(1, int(0.08 * FOC / dd)))
+        t = f * dt
+        if t < T_BLACK:
+            return np.zeros((H, W, 3), np.uint8)
+        if t >= T_SETTLE:
+            return rest_u8
+        e = exposure(t)
+        if t < T_EXIT_END:
+            # tunnel: average samples over the shutter interval -> streaks on the walls/lamps
+            a1, z1 = tunnel_state(t)
+            a0, z0 = tunnel_state(max(T_BLACK, t - dt * SHUTTER))
+            k = int(min(10, 2 + abs(a1 - a0) * 60 + abs(z1 - z0) * 6))
+            acc = np.zeros((H, W, 3), np.float32)
+            for i in range(k):
+                q = (i + 0.5) / k
+                acc += tun.sample(a0 + (a1 - a0) * q, z0 + (z1 - z0) * q)
+            img = acc / k
+            img = bloom(img, 0.6)
+            img *= smooth((t - T_BLACK) / 0.6)              # fade up from black
+        else:
+            cam, s = valley_cam(t)
+            cam0, _ = valley_cam(t - dt * SHUTTER)
+            moved = abs(cam.z - cam0.z) * 40 + abs(cam.x - cam0.x) * 120 + abs(cam.y - cam0.y) * 120
+            k = int(min(8, 1 + moved / 3.0))
+            if k <= 1:
+                img = compose(vs, cam, images)
             else:
-                # platform slab on the right, 70 m long
-                d0, d1 = max(1.0, dd), dd + 70
-                if d1 > 1.0:
-                    d.polygon([P(1.85, 1.0, d0), P(6.0, 1.0, d0), P(6.0, 1.0, d1), P(1.85, 1.0, d1)], fill=(196, 193, 186))
-                    d.polygon([P(1.85, 0, d0), P(1.85, 1.0, d0), P(1.85, 1.0, d1), P(1.85, 0, d1)], fill=(150, 147, 142))
-                    d.polygon([P(2.1, 1.0, d0), P(2.4, 1.0, d0), P(2.4, 1.0, d1), P(2.1, 1.0, d1)], fill=(236, 196, 52))
-                # station sign standing on the platform, facing the train
-                sd = dd + 12
-                if sd > 1.2:
-                    (x0, y0), (x1, y1) = P(2.9, 3.6, sd), P(5.3, 2.48, sd)
-                    wpx, hpx = int(x1 - x0), int(y1 - y0)
-                    if wpx > 2 and hpx > 2 and x0 < W * SS:
-                        im.paste(img.resize((wpx, hpx), Image.BILINEAR), (int(x0), int(y0)))
-                        for xp in (3.3, 4.9):
-                            a, b = P(xp - 0.05, 1.0, sd), P(xp + 0.05, 2.48, sd)
-                            d.rectangle([a[0], b[1], b[0], a[1]], fill=(120, 124, 130))
-        # overhead wire
-        d.line([P(0, 5.6, 1.5), P(0, 5.6, far)], fill=(70, 70, 74), width=2 * SS)
-        # tunnel overlay
-        D = TUNNEL_EXIT - s
-        arr = np.asarray(im, np.float32)
-        if D > 0.2:
-            mask = Image.new("L", im.size, 0)
-            md = ImageDraw.Draw(mask)
-            (ax0, ay0), (ax1, ay1) = P(-2.8, 5.8, D), P(2.8, 0.0, D)
-            md.rectangle([ax0, ay0 + (ay1 - ay0) * 0.35, ax1, ay1], fill=255)
-            md.ellipse([ax0, ay0, ax1, ay0 + (ay1 - ay0) * 0.7], fill=255)
-            m = np.asarray(mask, np.float32)[..., None] / 255
-            dark = np.zeros_like(arr)
-            # tunnel wall lights
-            ld = Image.fromarray(dark.astype(np.uint8))
-            lw = ImageDraw.Draw(ld)
-            for k in range(int(s // 12), int((s + D) // 12) + 1):
-                dd = k * 12 - s + 6
-                if 0.8 < dd < D:
-                    for xl in (-2.5, 2.5):
-                        px, py = P(xl, 2.6, dd)
-                        r = max(1.5, 0.12 * FOC / dd)
-                        lw.ellipse([px - r * 2.4, py - r * 0.6, px + r * 2.4, py + r * 0.6], fill=(255, 196, 120))
-            dark = np.asarray(ld, np.float32)
-            arr = arr * m + dark * (1 - m)
-        # exposure bloom just after the exit, fade-in from black at the start
-        t = f / (n - 1)
-        expo = math.exp(-((s - TUNNEL_EXIT - 4) / 9) ** 2) if s > TUNNEL_EXIT - 3 else 0
-        arr = arr + (255 - arr) * expo * 0.75
-        arr *= min(1.0, f / 6)
-        out = Image.fromarray(np.clip(arr, 0, 255).astype(np.uint8)).resize((W, H), Image.LANCZOS)
-        return np.asarray(out)
+                acc = np.zeros((H, W, 3), np.float32)
+                for i in range(k):
+                    acc += compose(vs, cam0.lerp(cam, (i + 0.5) / k), images)
+                img = acc / k
+            img = bloom(img, 0.5 * e)
+        if e > 0:
+            img = img + (255.0 - img) * e * 0.92
+        return np.clip(img, 0, 255).astype(np.uint8)
 
     def frames():
-        nonlocal last
-        prev_s = None
-        cache = None
         for f in range(n):
-            if prev_s is not None and abs(s_all[f] - prev_s) < 1e-6 and cache is not None:
-                yield cache
-                continue
-            if f == 0:
-                cache = np.zeros((H, W, 3), np.uint8)
-            else:
-                cache = frame(f)
-            prev_s = s_all[f]
-            last = cache
-            yield cache
+            if f % 30 == 0:
+                print(f"  frame {f}/{n}", flush=True)
+            yield frame(f)
 
-    encode(frames(), out_mp4, W, H, FPS)
+    encode(frames(), out_mp4, W, H, FPS, crf=18)
     Image.fromarray(np.zeros((H, W, 3), np.uint8)).save(out_first)
-    Image.fromarray(last).save(out_last)
+    Image.fromarray(rest_u8).save(out_last)
     return DUR
 
 
 if __name__ == "__main__":
-    out = sys.argv[1] if len(sys.argv) > 1 else "build"
+    out = sys.argv[1] if len(sys.argv) > 1 else os.path.join(HERE, "..", "build")
     os.makedirs(out, exist_ok=True)
-    render(f"{out}/train.mp4", f"{out}/train_first.png", f"{out}/arrival.png")
+    render(os.path.join(out, "train.mp4"), os.path.join(out, "train_first.png"), os.path.join(out, "arrival.png"))
     print("ok")
