@@ -1,0 +1,13 @@
+{
+  // ChatGPT / Dot ⇄ Claude Code の橋渡し Worker(サイト本体とは別Worker)
+  // デプロイ: cd bridge && npx wrangler deploy
+  "name": "cc-bridge",
+  "main": "src/index.js",
+  "compatibility_date": "2026-07-08",
+  "vars": {
+    "GITHUB_REPO": "devnull0316/devnull-studio"
+  }
+  // シークレットは wrangler secret put で設定(ここには書かない):
+  //   BRIDGE_SECRET  外部AIに渡す合言葉
+  //   GITHUB_TOKEN   fine-grained PAT
+}
